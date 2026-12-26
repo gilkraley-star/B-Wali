@@ -1,6 +1,6 @@
 import { useRealtime } from "../realtime/realtime";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Animated, Easing, FlatList, Image, KeyboardAvoidingView, Modal, PanResponder, Platform, StyleSheet, Text, TextInput as RNTextInput, TouchableOpacity, View, Vibration } from "react-native";
+import { ActivityIndicator, Alert, Animated, Easing, FlatList, Image, KeyboardAvoidingView, Modal, PanResponder, Platform, StyleSheet, Text, TextInput as RNTextInput, TouchableOpacity, View, Vibration } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import { Audio, ResizeMode, Video } from "expo-av";
 import { useFocusEffect } from "@react-navigation/native";
@@ -130,6 +130,7 @@ export default function ThreadScreen({ route, navigation }: any) {
   const { postId } = route.params;
   const { t } = useI18n();
   const [post, setPost] = useState<Post | null>(null);
+  const [failed, setFailed] = useState(false);
   const { requireOnline } = useNet();
   const [reply, setReply] = useState("");
   const [attachment, setAttachment] = useState<{ uri: string; mime: string; kind: "image" | "video" } | null>(null);
@@ -157,7 +158,7 @@ export default function ThreadScreen({ route, navigation }: any) {
   useEffect(() => { apiRequest<typeof FALLBACK_REASONS>("/forum/report-reasons", { silent: true }).then(setReasons).catch(() => {}); }, []);
 
   const load = useCallback(() => {
-    apiRequest<Post>(`/forum/posts/${postId}`, { silent: true }).then((p) => { setPost(p); navigation.setOptions({ title: p.title }); });
+    apiRequest<Post>(`/forum/posts/${postId}`, { silent: true }).then((p) => { setPost(p); setFailed(false); navigation.setOptions({ title: p.title }); }).catch(() => setFailed(true));
   }, [postId]);
 
   useFocusEffect(load);
@@ -276,7 +277,10 @@ export default function ThreadScreen({ route, navigation }: any) {
     } catch (e: any) { Alert.alert("Oups", e?.message || "Impossible pour le moment."); }
   };
 
-  if (!post) return null;
+  if (!post) return (
+    <View style={[styles.container, { alignItems: "center", justifyContent: "center", padding: spacing.lg }]}>
+      {failed ? <><Text style={{ color: colors.text, textAlign: "center" }}>{t("dm_load_error")}</Text><PrimaryButton title={t("retry")} onPress={() => { setFailed(false); load(); }} /></> : <ActivityIndicator color={colors.rose} />}
+    </View>);
   const hhmm = (d?: string) => (d ? new Date(d).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : "");
   const data: (Comment & { first?: boolean })[] = [{ id: "first-" + post.id, body: post.body, author: post.author, first: true, mine: (post as any).mine, createdAt: (post as any).createdAt } as any, ...post.comments];
 

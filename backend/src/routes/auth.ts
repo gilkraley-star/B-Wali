@@ -9,6 +9,8 @@ import { requireAuth, AuthRequest } from "../middleware/auth";
 import { deletePhoto, savePhotoFromDataUrl } from "../utils/uploads";
 import { looksLikeEmail, normalizePhone } from "../utils/phone";
 
+import { deleteAccount } from "../utils/account";
+
 const router = Router();
 
 const signupSchema = z.object({
@@ -212,9 +214,7 @@ router.post("/change-password", requireAuth, async (req: AuthRequest, res) => {
 
 // DELETE /api/auth/account — suppression du compte et de ses données (section 7)
 router.delete("/account", requireAuth, async (req: AuthRequest, res) => {
-  const me = await prisma.user.findUnique({ where: { id: req.userId } });
-  deletePhoto(me?.photoUrl);
-  await prisma.user.delete({ where: { id: req.userId } });
+  await deleteAccount(req.userId!);
   res.status(204).send();
 });
 

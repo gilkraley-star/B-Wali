@@ -3,7 +3,10 @@ import { Alert, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity
 import { LinearGradient } from "expo-linear-gradient";
 import { useFocusEffect } from "@react-navigation/native";
 import { addLocalPeriod, endPeriodOn, estimateLocal, getCycleLen, getPeriodLen, loadLocalPeriods, LocalPeriod, removePeriod, savePeriod, setCycleLen, setPeriodLen, syncCycle } from "../storage/localCycle";
-import { colors } from "../theme/colors";
+import { addDays, cycleMarks, daysBetween, isIrregular, keyOf, parseKey } from "../storage/cycleCalc";
+import { Intimacy, loadIntimacy, Protection, removeIntimacy, saveIntimacy } from "../storage/intimacy";
+import { useAuth } from "../context/AuthContext";
+import { apiRequest } from "../api/client";
 import { PrimaryButton } from "../theme/ui";
 import { FadeUp } from "../components/anim";
 import SosChip from "../components/SosChip";
@@ -12,13 +15,29 @@ import { scheduleCycleReminders } from "../notifications";
 // Mon Cycle (maquette) : 1) « Connais-tu ton cycle ? » 2) saisie rapide ou mode « apprentissage » 3) tableau de bord avec calendrier.
 const DAY = 86400000;
 const MONTHS = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
-const pad = (n: number) => String(n).padStart(2, "0");
-const key = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const parse = (s: string) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
-const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const key = keyOf, parse = parseKey;
 const long = (d: Date) => `${d.getDate()} ${MONTHS[d.getMonth()].toLowerCase()}`;
 
+const KINDS: [Protection, string][] = [["oui", "💜 Rapport avec protection"], ["non", "💔 Rapport sans protection"], ["doute", "❔ Préservatif déchiré, ou pas sûre"], ["force", "🫂 On m'a forcée"]];
+const KIND_ICON: Record<Protection, string> = { oui: "💜", non: "💔", doute: "❔", force: "💜" } /* « forcée » reste discret dans le calendrier */;
+const ageAt = (birth: string) => { const b = new Date(birth), n = new Date(); let a = n.getFullYear() - b.getUTCFullYear(); if (n.getMonth() < b.getUTCMonth() || (n.getMonth() === b.getUTCMonth() && n.getDate() < b.getUTCDate())) a--; return a; };
+const MIN_AGE_INTIMACY = 15; // avant 15 ans, le suivi des rapports n'est pas proposé
+
 export default function CycleScreen({ navigation }: any) {
+  const { user } = useAuth();
+  const [intim, setIntim] = useState<Intimacy[]>([]);
+  const [canIntim, setCanIntim] = useState(false);
+  const [help, setHelp] = useState<Intimacy | null>(null);
+  useEffect(() => {
+    loadIntimacy().then(setIntim);
+    if (user?.ageBracket !== "ADOLESCENTE") { setCanIntim(true); return; }
+    if (user.birthDate) { setCanIntim(ageAt(user.birthDate) >= MIN_AGE_INTIMACY); return; }
+    apiRequest<{ birthDate?: string | null }>("/auth/me", { silent: true }).then((m) => setCanIntim(!!m.birthDate && ageAt(m.birthDate) >= MIN_AGE_INTIMACY)).catch(() => setCanIntim(false));
+  }, [user?.id, user?.ageBracket, user?.birthDate]);
+  const noteIntim = async (d: Date, kind: Protection) => {
+    setIntim(await saveIntimacy(key(d), kind)); setDayMenu(null);
+    if (kind !== "oui") setTimeout(() => setHelp({ date: key(d), kind }), 350); // laisse la 1re fenêtre se fermer
+  };
   const [periods, setPeriods] = useState<LocalPeriod[]>([]);
   const [len, setLen] = useState(28);
   const [plen, setPlen] = useState(5);
@@ -42,22 +61,8 @@ export default function CycleScreen({ navigation }: any) {
   const cycleLen = est.averageCycleLength || len;
   const next = est.nextEstimatedStart ? parse(est.nextEstimatedStart) : null;
 
-  const marks = useMemo(() => {
-    const period = new Set<string>(), fertile = new Set<string>(), risk = new Set<string>(), predicted = new Set<string>();
-    periods.forEach((p) => { const s = parse(p.startDate); const n = p.endDate ? Math.max(1, Math.round((parse(p.endDate).getTime() - s.getTime()) / DAY) + 1) : plen; for (let i = 0; i < n; i++) period.add(key(addDays(s, i))); });
-    if (next) {
-      predicted.add(key(next));
-      for (let c = 0; c < 3; c++) { // cycles à venir
-        const nx = addDays(next, c * cycleLen); const ov = addDays(nx, -14);
-        if (c > 0) predicted.add(key(nx));
-        for (let i = -5; i <= 1; i++) fertile.add(key(addDays(ov, i)));
-        for (let i = -2; i <= 0; i++) risk.add(key(addDays(ov, i)));
-      }
-      const last = periods.length ? parse(periods[0].startDate) : null; // cycle en cours : ovulation = prochaines règles - 14 j (déjà couvert)
-      void last;
-    }
-    return { period, fertile, risk, predicted };
-  }, [periods, next?.getTime(), cycleLen, plen]);
+  const marks = useMemo(() => cycleMarks(periods, cycleLen, plen), [periods, cycleLen, plen]);
+  const irregular = useMemo(() => isIrregular(periods), [periods]);
 
   async function saveStart(dateKey: string) {
     const list = await addLocalPeriod(dateKey); setPeriods(list); load();
@@ -129,16 +134,19 @@ export default function CycleScreen({ navigation }: any) {
   const lastP = periods[0] ? parse(periods[0].startDate) : null;
   const todayD = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   const cycleDay = lastP ? Math.round((todayD.getTime() - lastP.getTime()) / DAY) + 1 : 0;
+  const lateRisk = canIntim && !!periods[0] && intim.some((x) => x.kind !== "oui" && x.date >= periods[0].startDate);
+  const recent = canIntim ? intim.find((x) => x.kind !== "oui" && daysBetween(x.date, todayK) >= 0 && daysBetween(x.date, todayK) <= 5) : undefined;
   const inPeriod = !!periods[0] && !periods[0].endDate && cycleDay >= 1 && cycleDay <= 12;
   const ovDay = cycleLen - 14;
   const phase = !lastP || cycleDay < 1 ? { label: "Aujourd'hui", title: "Dis-nous quand elles ont commencé", text: "Touche le bouton quand tes règles arrivent : Wali apprend ton cycle." }
     : inPeriod || cycleDay <= plen ? { label: `Jour ${cycleDay} de ton cycle`, title: "Tes règles 🩸", text: "Bois de l'eau, repose-toi si tu as mal au ventre. Une bouillotte tiède aide. Touche « finies » quand elles s'arrêtent." }
-    : cycleDay > cycleLen + 3 ? { label: `Jour ${cycleDay} de ton cycle`, title: "Tes règles sont en retard", text: "Un retard arrive (stress, fatigue). Si tu as eu un rapport sans protection, fais un test ou parle à une sage-femme." }
-    : cycleDay >= ovDay - 5 && cycleDay <= ovDay + 1 ? { label: `Jour ${cycleDay} de ton cycle`, title: "Jours fertiles 💗", text: "Tu peux tomber enceinte ces jours-ci. Protège-toi si tu ne veux pas de bébé." }
-    : cycleDay < ovDay - 5 ? { label: `Jour ${cycleDay} de ton cycle`, title: "Après tes règles 🌱", text: "Beaucoup de filles ont plus d'énergie à ce moment." }
+    : cycleDay > cycleLen + 3 ? { label: `Jour ${cycleDay} de ton cycle`, title: "Tes règles sont en retard", text: lateRisk ? "Tu as noté un rapport sans protection pendant ce cycle : fais un test de grossesse, ou parles-en à une sage-femme." : "Un retard arrive (stress, fatigue). Si tu as eu un rapport sans protection, fais un test ou parle à une sage-femme." }
+    : cycleDay === ovDay + 1 ? { label: `Jour ${cycleDay} de ton cycle`, title: "Ovulation estimée aujourd'hui 🥚", text: "L'ovule sort autour de ce jour. C'est un des moments où une grossesse arrive le plus facilement." }
+    : cycleDay >= ovDay - 4 && cycleDay <= ovDay + 2 ? { label: `Jour ${cycleDay} de ton cycle`, title: "Jours fertiles 💗", text: "Tu peux tomber enceinte ces jours-ci. Protège-toi si tu ne veux pas de bébé." }
+    : cycleDay < ovDay - 4 ? { label: `Jour ${cycleDay} de ton cycle`, title: "Après tes règles 🌱", text: "Beaucoup de filles ont plus d'énergie à ce moment." }
     : { label: `Jour ${cycleDay} de ton cycle`, title: "Avant tes prochaines règles 🌙", text: "Fatigue, ventre gonflé ou humeur changeante sont possibles. C'est normal." };
   const refresh2 = (pr: Promise<LocalPeriod[]>) => pr.then(refresh);
-  const inFertile = fS && fE && today >= fS && today <= addDays(fE, 1);
+  const inFertile = fS && fE && todayD >= fS && todayD <= fE;
 
   return (
     <Shell navigation={navigation} scroll>
@@ -154,17 +162,19 @@ export default function CycleScreen({ navigation }: any) {
           {rows.map((r, ri) => (
             <View key={ri} style={s.wk}>{r.map((d, ci) => {
               if (!d) return <View key={ci} style={s.cell} />;
-              const k = key(d); const isP = marks.period.has(k), isR = marks.risk.has(k) && !isP, isF = marks.fertile.has(k) && !isP && !isR, isPred = marks.predicted.has(k) && !isP;
-              const bg = isP ? "#FF5470" : isR ? "#FF9A62" : isF ? "#FFE3D4" : "transparent";
-              const fg = isP || isR ? "#fff" : "#3B1D33";
+              const k = key(d); const isP = marks.period.has(k), isO = marks.ovulation.has(k) && !isP, isR = marks.peak.has(k) && !isP && !isO, isF = marks.fertile.has(k) && !isP && !isR && !isO, isPred = marks.predicted.has(k) && !isP;
+              const bg = isP ? "#FF5470" : isO ? "#9B7BEA" : isR ? "#FF9A62" : isF ? "#FFE3D4" : "transparent";
+              const it = canIntim ? intim.find((x) => x.date === k) : undefined;
+              const fg = isP || isR || isO ? "#fff" : "#3B1D33";
               return (
                 <TouchableOpacity key={ci} style={[s.cell, { backgroundColor: bg }, k === todayK && s.today, isPred && s.pred]} onPress={() => onDay(d)} activeOpacity={0.7}>
-                  {isP || isF || isR ? <Text style={{ fontSize: 9 }}>{isP ? "🩸" : isR ? "⚠️" : "💗"}</Text> : null}
-                  <Text style={[s.num, { color: fg, fontFamily: isP || isR || k === todayK ? "Inter_700Bold" : "Inter_400Regular" }]}>{d.getDate()}</Text>
+                  {it ? <Text style={s.itMark}>{KIND_ICON[it.kind]}</Text> : null}
+                  {isP || isF || isR || isO ? <Text style={{ fontSize: 9 }}>{isP ? "🩸" : isO ? "🥚" : isR ? "⚠️" : "💗"}</Text> : null}
+                  <Text style={[s.num, { color: fg, fontFamily: isP || isR || isO || k === todayK ? "Inter_700Bold" : "Inter_400Regular" }]}>{d.getDate()}</Text>
                 </TouchableOpacity>);
             })}</View>))}
           <View style={s.legend}>
-            <Text style={s.lg}>🩸 Règles</Text><Text style={s.lg}>💗 Jours fertiles</Text><Text style={s.lg}>⚠️ Risque maximum</Text><Text style={s.lg}>✨ Aujourd'hui</Text><Text style={s.lg}>- - - Règles prévues</Text>
+            <Text style={s.lg}>🩸 Règles</Text><Text style={s.lg}>🥚 Ovulation</Text><Text style={s.lg}>💗 Jours fertiles</Text><Text style={s.lg}>⚠️ Risque maximum</Text><Text style={s.lg}>✨ Aujourd'hui</Text><Text style={s.lg}>- - - Règles prévues</Text>{canIntim ? <Text style={s.lg}>💜 Rapport noté</Text> : null}
           </View>
         </View>
       </FadeUp>
@@ -189,6 +199,21 @@ export default function CycleScreen({ navigation }: any) {
           <Text style={s.small}>Calculé à partir de tes propres données (cycle de {cycleLen} jours). Indication approximative : ne remplace pas un avis médical et ne doit jamais servir de méthode de contraception.</Text>
         </View>
       </FadeUp>
+
+      {ov && fS && fE ? (
+        <FadeUp delay={200}>
+          <View style={s.card}>
+            <View style={s.rowB}><Text style={s.cardLab}>Ovulation estimée</Text>{todayD <= ov ? <View style={[s.pill, { backgroundColor: "#9B7BEA" }]}><Text style={s.pillT}>{daysBetween(todayK, key(ov)) === 0 ? "aujourd'hui" : `dans ${daysBetween(todayK, key(ov))} j`}</Text></View> : <Text style={s.cardLab}>passée</Text>}</View>
+            <Text style={s.big}>🥚 {long(ov)}</Text>
+            <Text style={s.small}>Jours fertiles : du {long(fS)} au {long(fE)}. {irregular ? "Tes cycles changent beaucoup d'un mois à l'autre : ces dates sont encore moins sûres pour toi." : "L'ovulation peut arriver plus tôt ou plus tard."} Une grossesse reste possible les autres jours.</Text>
+          </View>
+        </FadeUp>) : null}
+
+      {recent ? (
+        <TouchableOpacity style={[s.card, { backgroundColor: "#F3E4FF" }]} activeOpacity={0.85} onPress={() => setHelp(recent)}>
+          <Text style={s.warnT}>{recent.kind === "force" ? "🫂 Tu n'es pas seule" : "⏱️ Il est encore temps d'agir"}</Text>
+          <Text style={s.warnP}>{recent.kind === "force" ? "Va au centre de santé le plus vite possible. Touche ici pour voir quoi faire." : `Rapport du ${long(parse(recent.date))} : une aide existe jusqu'à 5 jours après. Touche ici.`}</Text>
+        </TouchableOpacity>) : null}
 
       {inFertile && fS && fE ? (
         <FadeUp delay={220}>
@@ -220,20 +245,56 @@ export default function CycleScreen({ navigation }: any) {
 
       <Modal visible={!!dayMenu} transparent animationType="fade" onRequestClose={() => setDayMenu(null)}>
         <TouchableOpacity style={s.back2} activeOpacity={1} onPress={() => setDayMenu(null)}>
-          <View style={s.sheet}>
+          <View style={s.sheet} onStartShouldSetResponder={() => true}>
             <Text style={s.sheetT}>{dayMenu ? `${dayMenu.getDate()} ${MONTHS[dayMenu.getMonth()].toLowerCase()} ${dayMenu.getFullYear()}` : ""}</Text>
+            {dayMenu && !marks.period.has(key(dayMenu)) && (marks.ovulation.has(key(dayMenu)) || marks.fertile.has(key(dayMenu))) ? <Text style={[s.small, { textAlign: "center", marginTop: -8, marginBottom: 12 }]}>{marks.ovulation.has(key(dayMenu)) ? "🥚 Jour d'ovulation estimé" : "💗 Jour fertile estimé"}</Text> : null}
             <TouchableOpacity style={s.opt} onPress={() => dayMenu && refresh2(savePeriod(key(dayMenu)))}><Text style={s.optT}>🩸 Mes règles ont commencé ce jour</Text></TouchableOpacity>
             <TouchableOpacity style={s.opt} onPress={() => dayMenu && refresh2(endPeriodOn(key(dayMenu)))}><Text style={s.optT}>🏁 Mes règles se sont terminées ce jour</Text></TouchableOpacity>
+            {canIntim && dayMenu ? (
+              <View>
+                <Text style={s.sheetH}>Rapport sexuel</Text>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                  {KINDS.map(([k, label]) => { const on = intim.some((x) => x.date === key(dayMenu) && x.kind === k); return (
+                    <TouchableOpacity key={k} style={[s.chip, on && s.chipOn]} onPress={() => noteIntim(dayMenu, k)} accessibilityRole="button" accessibilityState={{ selected: on }}><Text style={[s.chipT, on && { color: "#fff" }]}>{label}</Text></TouchableOpacity>); })}
+                </View>
+                {intim.some((x) => x.date === key(dayMenu)) ? <TouchableOpacity onPress={async () => { setIntim(await removeIntimacy(key(dayMenu))); setDayMenu(null); }}><Text style={[s.back, { color: "#C23B3B" }]}>Effacer cette note</Text></TouchableOpacity> : null}
+                <Text style={s.small}>🔒 Noté seulement sur ce téléphone, jamais envoyé. Effacé si tu te déconnectes ou changes de téléphone.</Text>
+              </View>) : null}
             <TouchableOpacity onPress={() => setDayMenu(null)}><Text style={s.back}>Fermer</Text></TouchableOpacity>
           </View>
         </TouchableOpacity>
+      </Modal>
+
+      <Modal visible={!!help} transparent animationType="fade" onRequestClose={() => setHelp(null)}>
+        <View style={s.back2}>
+          <View style={s.sheet}>
+            {help?.kind === "force" ? (
+              <View>
+                <Text style={s.sheetT}>Ce n'est pas ta faute 💛</Text>
+                <Text style={s.helpP}>Personne n'a le droit de te forcer, même quelqu'un que tu connais.</Text>
+                <Text style={s.helpP}>🏥 Va dans un centre de santé le plus vite possible, si tu peux avant 3 jours (72 h) : on peut te protéger du VIH, d'autres infections et d'une grossesse. Après, vas-y quand même : on peut encore t'aider.</Text>
+                <Text style={s.helpP}>🫂 Si tu peux, parles-en à une adulte en qui tu as confiance et demande-lui de venir avec toi.</Text>
+              </View>
+            ) : (
+              <View>
+                <Text style={s.sheetT}>Que faire maintenant ?</Text>
+                {help && daysBetween(help.date, todayK) <= 5 ? <Text style={s.helpP}>⏱️ La contraception d'urgence peut éviter une grossesse jusqu'à 5 jours après le rapport. Plus c'est tôt, mieux ça marche. Demande dans une pharmacie ou un centre de santé.</Text> : null}
+                {help && daysBetween(help.date, todayK) <= 3 ? <Text style={s.helpP}>🛡️ Si tu as peur du VIH, un traitement peut te protéger, mais il doit commencer avant 3 jours (72 h), le plus tôt possible.</Text> : null}
+                <Text style={s.helpP}>🤍 Un retard de règles ? Fais un test de grossesse. Une sage-femme peut aussi te parler du dépistage des infections, sans te juger.</Text>
+              </View>)}
+            <PrimaryButton title="🏥 Voir les centres de santé" onPress={() => { setHelp(null); navigation.navigate("Centres"); }} />
+            <PrimaryButton title="👩‍⚕️ Écrire à une professionnelle" variant="secondary" onPress={() => { setHelp(null); navigation.navigate("Professionnelles"); }} />
+            {help?.kind === "force" ? <PrimaryButton title="📞 Numéros d'urgence" variant="secondary" onPress={() => { setHelp(null); navigation.navigate("Urgence"); }} /> : null}
+            <TouchableOpacity onPress={() => setHelp(null)}><Text style={s.back}>Fermer</Text></TouchableOpacity>
+          </View>
+        </View>
       </Modal>
 
       <View style={{ flexDirection: "row", gap: 10, marginTop: 12 }}>
         <TouchableOpacity style={s.act} onPress={() => navigation.navigate("Symptoms")}><Text style={s.actT}>🤒 Ajouter un symptôme</Text></TouchableOpacity>
         <TouchableOpacity style={s.act} onPress={() => navigation.navigate("Reminders")}><Text style={s.actT}>⏰ Ajouter un rappel</Text></TouchableOpacity>
       </View>
-      <Text style={s.small2}>Touche un jour du calendrier pour noter le début ou la fin de tes règles.</Text>
+      <Text style={s.small2}>Touche un jour du calendrier pour noter tes règles{canIntim ? " ou un rapport" : ""}.</Text>
     </Shell>
   );
 }
@@ -251,8 +312,11 @@ function Shell({ children, navigation, scroll }: { children: React.ReactNode; na
 }
 
 const s = StyleSheet.create({
-  cta: { backgroundColor: "#FF5470", borderRadius: 999, paddingVertical: 13, alignItems: "center" }, ctaT: { color: "#fff", fontFamily: "Inter_700Bold", fontSize: 13 },
-  cta2: { borderWidth: 1.5, borderColor: "#F3C9CF", borderRadius: 999, paddingVertical: 13, paddingHorizontal: 16, alignItems: "center" }, cta2T: { color: "#FF5470", fontFamily: "Inter_700Bold", fontSize: 13 },
+  itMark: { position: "absolute", top: -3, right: -2, fontSize: 10 }, sheetH: { fontFamily: "Inter_700Bold", color: "#3B1D33", fontSize: 13, marginTop: 6, marginBottom: 8 },
+  chip: { backgroundColor: "#F3E4FF", borderRadius: 999, paddingVertical: 11, paddingHorizontal: 14 }, chipOn: { backgroundColor: "#9B7BEA" }, chipT: { fontFamily: "Inter_600SemiBold", color: "#3B1D33", fontSize: 12.5 },
+  helpP: { color: "#3B1D33", fontSize: 13.5, lineHeight: 20, marginBottom: 10, fontFamily: "Inter_400Regular" },
+  cta: { backgroundColor: "#FF5470", borderRadius: 999, paddingVertical: 13, paddingHorizontal: 14, alignItems: "center", justifyContent: "center" }, ctaT: { color: "#fff", textAlign: "center", fontFamily: "Inter_700Bold", fontSize: 13 },
+  cta2: { borderWidth: 1.5, borderColor: "#F3C9CF", borderRadius: 999, paddingVertical: 13, paddingHorizontal: 16, alignItems: "center", justifyContent: "center" }, cta2T: { color: "#FF5470", fontFamily: "Inter_700Bold", fontSize: 13 },
   setL: { color: "#3B1D33", fontFamily: "Inter_500Medium", fontSize: 13, flexShrink: 1 },
   step: { flexDirection: "row", alignItems: "center", gap: 8 }, stepB: { width: 32, height: 32, borderRadius: 16, backgroundColor: "#FFE9EE", alignItems: "center", justifyContent: "center" }, stepT: { color: "#FF5470", fontSize: 20, lineHeight: 22, fontFamily: "Inter_700Bold" }, stepV: { minWidth: 70, textAlign: "center", fontFamily: "Inter_700Bold", color: "#3B1D33", fontSize: 13 },
   back2: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "flex-end" }, sheet: { backgroundColor: "#FFF6F0", borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 22 }, sheetT: { fontFamily: "Poppins_700Bold", fontSize: 17, color: "#3B1D33", textAlign: "center", marginBottom: 14 },

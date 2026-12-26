@@ -680,6 +680,29 @@ router.get("/reports", async (_req, res) => {
   res.json([...byTarget.values()].sort((a, b) => b.count - a.count));
 });
 
+// Conversations privées signalées. L'admin voit qui et pourquoi, JAMAIS le contenu des messages ;
+// si la fille a écrit en anonyme, elle reste anonyme ici aussi.
+router.get("/dm-reports", async (_req, res) => {
+  const list = await prisma.dmReport.findMany({
+    where: { status: "OUVERT" },
+    include: { conversation: { include: { user: { select: { pseudonyme: true } }, pro: { select: { id: true, fullName: true, profession: true } } } } },
+    orderBy: { createdAt: "desc" },
+    take: 200,
+  });
+  res.json(list.map((r: any) => ({
+    id: r.id, reason: r.reason, createdAt: r.createdAt, blocked: r.conversation.blocked,
+    reportedBy: r.reporterId === r.conversation.proId ? "PRO" : "FILLE",
+    girl: r.conversation.anonymous ? "Utilisatrice anonyme" : r.conversation.user.pseudonyme,
+    pro: { fullName: r.conversation.pro.fullName, profession: r.conversation.pro.profession },
+  })));
+});
+router.post("/dm-reports/:id/close", async (req: AuthRequest, res) => {
+  const r = await prisma.dmReport.updateMany({ where: { id: req.params.id, status: "OUVERT" }, data: { status: "TRAITE" } });
+  if (!r.count) return res.status(404).json({ error: "Signalement introuvable ou déjà traité." });
+  await prisma.auditLog.create({ data: { actorId: req.userId!, action: "SIGNALEMENT_PRIVE_TRAITE", target: req.params.id } });
+  res.json({ ok: true });
+});
+
 // Personnes signalées : nombre de signalements reçus, nombre de suspensions, état actuel.
 router.get("/reported-users", async (_req, res) => {
   const grouped = await prisma.report.groupBy({ by: ["reportedUserId"], where: { reportedUserId: { not: null } }, _count: { _all: true } });

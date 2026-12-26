@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { FlatList, Image, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { apiRequest, apiOrigin, ApiError } from "../api/client";
+import { useI18n } from "../i18n";
 import { colors, spacing } from "../theme/colors";
 import { Card, ScreenTitle } from "../theme/ui";
 import { CertifiedBadge } from "../components/Sources";
@@ -17,12 +18,13 @@ interface Pro {
 }
 
 export default function ProfessionnellesScreen({ navigation }: any) {
+  const { t } = useI18n();
   const [pros, setPros] = useState<Pro[]>([]);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     apiRequest<Pro[]>("/catalog/professionals")
       .then(setPros)
-      .catch((e) => setError(e instanceof ApiError ? e.message : "Erreur de chargement."));
+      .catch((e) => setError(e instanceof ApiError ? e.message : t("dm_load_error")));
   }, []);
 
   return (
@@ -33,21 +35,21 @@ export default function ProfessionnellesScreen({ navigation }: any) {
       keyExtractor={(p) => p.id}
       ListHeaderComponent={
         <View>
-          <ScreenTitle>Nos professionnelles</ScreenTitle>
-          <Text style={styles.intro}>Sages-femmes, médecins, psychologues, coachs : des personnes vérifiées par l'équipe Wali. Touche une carte pour lui écrire en privé.</Text>
+          <ScreenTitle>{t("pros_title")}</ScreenTitle>
+          <Text style={styles.intro}>{t("pros_intro")}</Text>
           <TouchableOpacity style={styles.myConvos} activeOpacity={0.85} onPress={() => navigation.navigate("MesConversations")} accessibilityRole="button">
-            <Text style={styles.myConvosT}>💌 Mes conversations</Text>
+            <Text style={styles.myConvosT}>💌 {t("dm_my_convos")}</Text>
           </TouchableOpacity>
           {error && <Text style={{ color: colors.danger }}>{error}</Text>}
         </View>
       }
-      ListEmptyComponent={!error ? <Text style={styles.intro}>Les professionnelles seront ajoutées par l'équipe très bientôt.</Text> : null}
+      ListEmptyComponent={!error ? <Text style={styles.intro}>{t("pros_empty")}</Text> : null}
       renderItem={({ item: p }) => (
         <TouchableOpacity
           activeOpacity={0.85}
           onPress={() => navigation.navigate("Conversation", { proId: p.id, proName: p.fullName })}
           accessibilityRole="button"
-          accessibilityLabel={`Écrire à ${p.fullName}`}
+          accessibilityLabel={`${t("pros_write_to")} ${p.fullName}`}
         >
           <Card style={{ flexDirection: "row", gap: spacing.md, alignItems: "center" }}>
             {p.photoUrl ? <Image source={{ uri: apiOrigin + p.photoUrl }} style={styles.photo} /> : <View style={[styles.photo, { backgroundColor: colors.roseLight }]} />}
@@ -57,7 +59,7 @@ export default function ProfessionnellesScreen({ navigation }: any) {
               {p.certified && <CertifiedBadge />}
               {p.bio ? <Text style={styles.bio}>{p.bio}</Text> : null}
               <Text style={{ fontSize: 12, color: p.available ? colors.success : "#6E5C68", marginTop: 4 }}>
-                {p.available ? "● Disponible aujourd'hui" : "○ Réponse sous 24 h"}
+                {p.available ? "● " + t("pros_available") : "○ " + t("pros_later")}
               </Text>
             </View>
             <Text style={{ fontSize: 18, color: "#B59CAE" }}>›</Text>

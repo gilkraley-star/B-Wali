@@ -11,7 +11,7 @@ export async function setReminders(on: boolean): Promise<boolean> {
   return scheduleCycleReminders();
 }
 
-// Annule puis reprogramme : 2 jours avant, puis le jour même, à 9 h.
+// Annule puis reprogramme : début des jours fertiles, 2 jours avant les règles, puis le jour même, à 9 h.
 export async function scheduleCycleReminders(): Promise<boolean> {
   try {
     const N = require("expo-notifications");
@@ -24,7 +24,7 @@ export async function scheduleCycleReminders(): Promise<boolean> {
     const est = estimateLocal(await loadLocalPeriods(), await getCycleLen());
     if (!est.nextEstimatedStart) return true;
     const [y, m, d] = est.nextEstimatedStart.split("-").map(Number);
-    const plan: [number, string][] = [[2, "Wali 💗 · Pense à te préparer, c'est bientôt."], [0, "Wali 💗 · Prends soin de toi aujourd'hui."]];
+    const plan: [number, string][] = [[19, "Wali 💗 · Regarde ton calendrier aujourd'hui."], [2, "Wali 💗 · Pense à te préparer, c'est bientôt."], [0, "Wali 💗 · Prends soin de toi aujourd'hui."]];
     for (const [before, body] of plan) {
       const at = new Date(y, m - 1, d - before, 9, 0, 0);
       if (at.getTime() > Date.now()) await N.scheduleNotificationAsync({ content: { title: "Wali", body }, trigger: { type: "date", date: at, channelId: "default" } });

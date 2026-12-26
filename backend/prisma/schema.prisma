@@ -107,6 +107,7 @@ model DmReport {
   conversationId String
   reporterId     String
   reason         String
+  status         String   @default("OUVERT") // OUVERT | TRAITE
   createdAt      DateTime @default(now())
 
   conversation Conversation @relation(fields: [conversationId], references: [id])

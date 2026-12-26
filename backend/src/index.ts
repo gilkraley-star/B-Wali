@@ -1,3 +1,4 @@
+import "./utils/asyncErrors"; // en premier : protège toutes les routes
 import { startRetentionJob } from "./utils/retention";
 import "dotenv/config";
 import express from "express";
@@ -22,6 +23,10 @@ import gamesRoutes from "./routes/games";
 import path from "path";
 import { UPLOAD_DIR } from "./utils/uploads";
 import { prisma } from "./db";
+import { verifyToken } from "./utils/jwt";
+import crypto from "crypto";
+import { downloadPage } from "./utils/downloadPage";
+import { ZodError } from "zod";
 
 const app = express();
 app.set("trust proxy", 1); // derrière Caddy : bonne adresse IP pour la limitation de débit
@@ -44,14 +49,36 @@ app.use(
 app.use(cors());
 app.use(express.json({ limit: "6mb" })); // photos de profil envoyées en base64
 
-// Limite de requêtes globale — protection de base contre les abus.
-// Les données de santé étant sensibles, on reste prudent même en MVP.
+// Limite de requêtes : comptée PAR COMPTE quand la personne est connectée. En Centrafrique, beaucoup
+// de téléphones partagent la même adresse internet (opérateur mobile) : une limite par adresse
+// bloquait des filles qui n'avaient rien fait.
+function accountKey(req: express.Request): string | null {
+  const h = req.headers.authorization;
+  if (!h?.startsWith("Bearer ")) return null;
+  try { return "u:" + verifyToken(h.slice(7)).userId; } catch { return null; }
+}
 app.use(
+  "/api",
   rateLimit({
     windowMs: 15 * 60 * 1000,
-    limit: 300,
+    limit: 1200,
     standardHeaders: true,
     legacyHeaders: false,
+    keyGenerator: (req) => accountKey(req) || "ip:" + req.ip,
+    message: { error: "Trop de demandes en peu de temps. Attends quelques minutes et réessaie." },
+  })
+);
+// Mots de passe : 10 échecs par compte visé et par adresse en 15 min, puis on attend.
+app.use(
+  "/api/auth/login",
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+    skipSuccessfulRequests: true,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => "login:" + req.ip + ":" + String(req.body?.identifier || req.body?.email || "").trim().toLowerCase(),
+    message: { error: "Trop d'essais. Attends 15 minutes avant de réessayer." },
   })
 );
 
@@ -74,24 +101,24 @@ app.use("/api/messages", messagesRoutes);
 app.use("/uploads", express.static(UPLOAD_DIR, { maxAge: "7d" }));
 app.use("/admin", express.static(path.join(__dirname, "..", "public", "admin")));
 
-// Page de téléchargement à partager (lien + code QR de l'appli). DOWNLOAD_URL = fichier APK ou page Play Store.
-app.get("/telecharger", (_req, res) => {
-  const url = process.env.DOWNLOAD_URL;
-  if (url && /^https:\/\//.test(url)) return res.redirect(302, url);
-  res
-    .status(200)
-    .type("html")
-    .send('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Wali</title><body style="font-family:sans-serif;text-align:center;padding:48px 24px;background:#FFF6F0;color:#3B1D33"><h1>Wali 💗</h1><p>L\'application arrive bientôt.</p></body>');
-});
+// Page de téléchargement à partager (lien + code QR de l'appli).
+app.get("/telecharger", (_req, res) => res.type("html").send(downloadPage()));
 
 // Gestionnaire d'erreurs générique — ne jamais renvoyer de détails internes au client.
 app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error(err);
-  // Détail inclus temporairement dans la réponse (pas de donnée sensible) pour diagnostiquer
-  // à distance sans avoir besoin des journaux du serveur.
-  const detail = String(err?.message || err).slice(0, 300);
-  res.status(500).json({ error: `Une erreur interne est survenue. (${detail})` });
+  if (res.headersSent) return;
+  if (err instanceof ZodError) return res.status(400).json({ error: "Informations manquantes ou incorrectes." });
+  if (err?.type === "entity.too.large") return res.status(413).json({ error: "Fichier trop lourd." });
+  if (err?.type === "entity.parse.failed") return res.status(400).json({ error: "Demande illisible." });
+  // La fille ne voit qu'un code court ; l'équipe retrouve l'erreur complète avec ce code dans les
+  // journaux du serveur (docker logs … | grep CODE).
+  const code = crypto.randomBytes(3).toString("hex").toUpperCase();
+  console.error(`[erreur ${code}] ${_req.method} ${_req.path}`, err);
+  res.status(500).json({ error: `Un problème est survenu de notre côté. Réessaie dans un instant. (code ${code})` });
 });
+
+// Dernier filet : une tâche de fond qui échoue ne doit pas arrêter le serveur pour tout le monde.
+process.on("unhandledRejection", (e) => console.error("[promesse non gérée]", e));
 
 const PORT = process.env.PORT || 4000;
 const server = http.createServer(app);

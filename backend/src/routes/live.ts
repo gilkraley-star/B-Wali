@@ -38,8 +38,13 @@ router.post("/:slug/start", requireAuth, async (req: AuthRequest, res) => {
   const course = await prisma.course.findUnique({ where: { slug: req.params.slug } });
   if (!course) return res.status(404).json({ error: "Formation introuvable." });
   const me = await prisma.user.findUnique({ where: { id: req.userId! } });
-  await prisma.course.update({ where: { id: course.id }, data: { liveState: "EN_COURS", liveStartedAt: new Date(), liveEndedAt: null, state: "OUVERT" } });
-  await prisma.enrollment.updateMany({ where: { courseId: course.id }, data: { watchedSec: 0, lastBeatAt: null, attendedToEnd: false } });
+  // Direct déjà en cours (réseau coupé, appli relancée) : elle le reprend, et le temps de présence
+  // des filles est gardé. Au-delà de 6 h, c'est un ancien direct jamais clôturé : on repart de zéro.
+  const resume = course.liveState === "EN_COURS" && !!course.liveStartedAt && Date.now() - course.liveStartedAt.getTime() < 6 * 3600 * 1000;
+  if (!resume) {
+    await prisma.course.update({ where: { id: course.id }, data: { liveState: "EN_COURS", liveStartedAt: new Date(), liveEndedAt: null, state: "OUVERT" } });
+    await prisma.enrollment.updateMany({ where: { courseId: course.id }, data: { watchedSec: 0, lastBeatAt: null, attendedToEnd: false } });
+  }
   res.json({ url: LIVEKIT_URL, token: await token(course.slug, req.userId!, me?.fullName || me?.pseudonyme || "Formatrice", true, true), title: course.title });
 });
 
@@ -72,7 +77,7 @@ router.post("/:slug/beat", requireAuth, async (req: AuthRequest, res) => {
 router.post("/:slug/end", requireAuth, async (req: AuthRequest, res) => {
   if (!TEACHER_ROLES.includes(req.userRole || "")) return res.status(403).json({ error: "Réservé aux formatrices." });
   const course = await prisma.course.findUnique({ where: { slug: req.params.slug } });
-  if (!course || !course.liveStartedAt) return res.status(404).json({ error: "Aucun direct en cours." });
+  if (!course || !course.liveStartedAt || course.liveState !== "EN_COURS") return res.status(404).json({ error: "Aucun direct en cours." });
   const total = Math.round((Date.now() - course.liveStartedAt.getTime()) / 1000);
   const need = Math.floor(total * PRESENCE_RATIO);
   await prisma.course.update({ where: { id: course.id }, data: { liveState: "TERMINE", liveEndedAt: new Date(), state: "TERMINEE" } });

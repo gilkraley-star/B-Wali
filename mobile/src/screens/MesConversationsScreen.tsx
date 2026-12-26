@@ -2,6 +2,7 @@ import React, { useCallback, useState } from "react";
 import { FlatList, Image, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { apiRequest, apiOrigin } from "../api/client";
+import { useI18n } from "../i18n";
 import { colors, spacing } from "../theme/colors";
 import { ScreenTitle } from "../theme/ui";
 import { useRealtime } from "../realtime/realtime";
@@ -15,8 +16,10 @@ interface Convo {
 
 // Liste des conversations de la fille avec les professionnelles.
 export default function MesConversationsScreen({ navigation }: any) {
-  const [list, setList] = useState<Convo[]>([]);
-  const load = useCallback(() => { apiRequest<Convo[]>("/messages/conversations").then(setList).catch(() => {}); }, []);
+  const { t } = useI18n();
+  const [list, setList] = useState<Convo[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(() => { apiRequest<Convo[]>("/messages/conversations").then((l) => { setList(l.filter((c) => !!c.lastText)); setFailed(false); }).catch(() => setFailed(true)); }, []);
   useFocusEffect(load);
   useRealtime((e: any) => { if (e.t === "dm") load(); });
 
@@ -24,10 +27,10 @@ export default function MesConversationsScreen({ navigation }: any) {
     <FlatList
       style={styles.c}
       contentContainerStyle={{ padding: spacing.lg }}
-      data={list}
+      data={list || []}
       keyExtractor={(c) => c.id}
-      ListHeaderComponent={<ScreenTitle>Mes conversations</ScreenTitle>}
-      ListEmptyComponent={<Text style={styles.empty}>Tu n'as écrit à aucune professionnelle pour l'instant.</Text>}
+      ListHeaderComponent={<ScreenTitle>{t("dm_my_convos")}</ScreenTitle>}
+      ListEmptyComponent={<Text style={styles.empty}>{t(failed ? "dm_load_error" : list === null ? "loading" : "dm_list_empty")}</Text>}
       renderItem={({ item }) => (
         <TouchableOpacity
           style={styles.row}
@@ -36,7 +39,7 @@ export default function MesConversationsScreen({ navigation }: any) {
         >
           {item.with.photoUrl ? <Image source={{ uri: apiOrigin + item.with.photoUrl }} style={styles.photo} /> : <View style={[styles.photo, { backgroundColor: colors.roseLight }]} />}
           <View style={{ flex: 1 }}>
-            <Text style={styles.name}>{item.with.fullName}</Text>
+            <Text style={[styles.name, item.unread && { color: colors.rose }]}>{item.with.fullName}</Text>
             <Text style={styles.preview} numberOfLines={1}>{item.lastText}</Text>
           </View>
           {item.unread && <View style={styles.dot} />}

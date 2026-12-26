@@ -2,6 +2,7 @@ import React, { useCallback, useState } from "react";
 import { FlatList, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { apiRequest } from "../api/client";
+import { useI18n } from "../i18n";
 import { colors, spacing } from "../theme/colors";
 import { ScreenTitle } from "../theme/ui";
 import { useRealtime } from "../realtime/realtime";
@@ -16,8 +17,10 @@ interface Convo {
 
 // Boîte de réception de la professionnelle : la liste de ses conversations avec des filles.
 export default function ProInboxScreen({ navigation }: any) {
-  const [list, setList] = useState<Convo[]>([]);
-  const load = useCallback(() => { apiRequest<Convo[]>("/messages/pro/conversations").then(setList).catch(() => {}); }, []);
+  const { t } = useI18n();
+  const [list, setList] = useState<Convo[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(() => { apiRequest<Convo[]>("/messages/pro/conversations").then((l) => { setList(l.filter((c) => !!c.lastText)); setFailed(false); }).catch(() => setFailed(true)); }, []);
   useFocusEffect(load);
   useRealtime((e: any) => { if (e.t === "dm") load(); });
 
@@ -25,10 +28,10 @@ export default function ProInboxScreen({ navigation }: any) {
     <FlatList
       style={styles.c}
       contentContainerStyle={{ padding: spacing.lg }}
-      data={list}
+      data={list || []}
       keyExtractor={(c) => c.id}
-      ListHeaderComponent={<ScreenTitle>Mes messages</ScreenTitle>}
-      ListEmptyComponent={<Text style={styles.empty}>Aucune conversation pour le moment.</Text>}
+      ListHeaderComponent={<ScreenTitle>{t("dm_my_messages")}</ScreenTitle>}
+      ListEmptyComponent={<Text style={styles.empty}>{t(failed ? "dm_load_error" : list === null ? "loading" : "dm_inbox_empty")}</Text>}
       renderItem={({ item }) => (
         <TouchableOpacity
           style={styles.row}
@@ -36,7 +39,7 @@ export default function ProInboxScreen({ navigation }: any) {
           onPress={() => navigation.navigate("Conversation", { conversationId: item.id, withName: item.with.displayName })}
         >
           <View style={{ flex: 1 }}>
-            <Text style={styles.name}>{item.with.displayName}</Text>
+            <Text style={[styles.name, item.unread && { color: colors.rose }]}>{item.with.displayName}</Text>
             <Text style={styles.preview} numberOfLines={1}>{item.lastText}</Text>
           </View>
           {item.unread && <View style={styles.dot} />}

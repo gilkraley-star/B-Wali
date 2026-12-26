@@ -4,6 +4,7 @@ import * as ImagePicker from "expo-image-picker";
 import { apiRequest, apiOrigin, ApiError } from "../api/client";
 import { colors, spacing } from "../theme/colors";
 import { Card, ErrorText, FieldLabel, PrimaryButton, ScreenTitle, TextInput } from "../theme/ui";
+import PromptModal from "../components/PromptModal";
 import { CertifiedBadge, Source } from "../components/Sources";
 
 type Tab = "queue" | "users";
@@ -73,9 +74,7 @@ export default function AdminScreen() {
     }
   };
 
-  const reject = (it: QueueItem) =>
-    Alert.prompt?.("Motif du refus", "Obligatoire : la professionnelle le verra.", (note) => note && review(it, "reject", note)) ??
-    Alert.alert("Refus", "Utilise le site web /admin pour refuser avec un motif.");
+  const [rejecting, setRejecting] = useState<QueueItem | null>(null);
 
   const pick = async () => {
     const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, allowsEditing: true, aspect: [1, 1], quality: 0.5, base64: true });
@@ -104,6 +103,8 @@ export default function AdminScreen() {
   return (
     <ScrollView style={styles.c} contentContainerStyle={{ padding: spacing.lg }}>
       <ScreenTitle>Administration</ScreenTitle>
+      <PromptModal visible={!!rejecting} title="Motif du refus" hint="Obligatoire : la professionnelle le verra." okLabel="Refuser"
+        onCancel={() => setRejecting(null)} onSubmit={(note) => { const it = rejecting; setRejecting(null); if (it) review(it, "reject", note); }} />
       <View style={styles.tabs}>
         {([["queue", `À valider (${queue.length})`], ["users", "Comptes pro"]] as [Tab, string][]).map(([id, label]) => (
           <Text key={id} onPress={() => setTab(id)} style={[styles.tab, tab === id && styles.tabOn]}>
@@ -142,7 +143,7 @@ export default function AdminScreen() {
                   <PrimaryButton title="Publier" onPress={() => review(it, "approve")} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <PrimaryButton title="Refuser" variant="secondary" onPress={() => reject(it)} />
+                  <PrimaryButton title="Refuser" variant="secondary" onPress={() => setRejecting(it)} />
                 </View>
               </View>
             </Card>

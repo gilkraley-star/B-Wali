@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "../db";
 import { requireAuth, AuthRequest, PRO_ROLES } from "../middleware/auth";
 import { ar } from "../utils/asyncRoute";
-import { broadcast } from "../utils/realtime";
+import { notify } from "../utils/realtime";
 import { suspensionError } from "../utils/moderation";
 
 const router = Router();
@@ -18,9 +18,9 @@ function conversationView(c: any, viewerIsPro: boolean) {
     anonymous: c.anonymous,
     blocked: c.blocked,
     lastMessageAt: c.lastMessageAt,
-    unread: viewerIsPro
+    unread: !!(viewerIsPro
       ? (!c.proReadAt || c.lastMessageAt > c.proReadAt) && last && last.senderId !== c.proId
-      : (!c.userReadAt || c.lastMessageAt > c.userReadAt) && last && last.senderId !== c.userId,
+      : (!c.userReadAt || c.lastMessageAt > c.userReadAt) && last && last.senderId !== c.userId),
     lastText: last?.body || "",
     with: viewerIsPro
       ? { displayName: c.anonymous ? "Utilisatrice anonyme" : c.user.pseudonyme }
@@ -77,6 +77,24 @@ router.get(
   })
 );
 
+// GET /api/messages/unread — nombre de conversations avec un message non lu (pastille de l'accueil)
+router.get(
+  "/unread",
+  requireAuth,
+  ar(async (req: AuthRequest, res) => {
+    const list = await prisma.conversation.findMany({
+      where: { OR: [{ userId: req.userId }, { proId: req.userId }] },
+      include: { messages: { orderBy: { createdAt: "desc" }, take: 1 } },
+    });
+    const count = list.filter((c: any) => {
+      const last = c.messages[0];
+      const readAt = c.proId === req.userId ? c.proReadAt : c.userReadAt;
+      return last && last.senderId !== req.userId && (!readAt || last.createdAt > readAt);
+    }).length;
+    res.json({ count });
+  })
+);
+
 async function loadMine(convId: string, userId: string) {
   const c = await prisma.conversation.findUnique({ where: { id: convId } });
   if (!c || (c.userId !== userId && c.proId !== userId)) return null;
@@ -110,7 +128,7 @@ router.post(
   "/conversations/:id",
   requireAuth,
   ar(async (req: AuthRequest, res) => {
-    const body = z.object({ body: z.string().min(1).max(2000) }).parse(req.body);
+    const body = z.object({ body: z.string().trim().min(1).max(2000) }).parse(req.body);
     const c = await loadMine(req.params.id, req.userId!);
     if (!c) return res.status(404).json({ error: "Conversation introuvable." });
     if (c.blocked) return res.status(403).json({ error: "Cette conversation est bloquée." });
@@ -118,7 +136,7 @@ router.post(
     if (sus) return res.status(403).json({ error: sus });
     const msg = await prisma.directMessage.create({ data: { conversationId: c.id, senderId: req.userId!, body: body.body } });
     await prisma.conversation.update({ where: { id: c.id }, data: { lastMessageAt: new Date() } });
-    broadcast({ t: "dm", conv: c.id });
+    notify([c.userId, c.proId], { t: "dm", conv: c.id });
     res.status(201).json({ id: msg.id, body: msg.body, mine: true, createdAt: msg.createdAt });
   })
 );
@@ -140,7 +158,7 @@ router.post(
   "/conversations/:id/report",
   requireAuth,
   ar(async (req: AuthRequest, res) => {
-    const body = z.object({ reason: z.string().min(1).max(500) }).parse(req.body);
+    const body = z.object({ reason: z.string().trim().min(1).max(500) }).parse(req.body);
     const c = await loadMine(req.params.id, req.userId!);
     if (!c) return res.status(404).json({ error: "Conversation introuvable." });
     await prisma.dmReport.create({ data: { conversationId: c.id, reporterId: req.userId!, reason: body.reason } });

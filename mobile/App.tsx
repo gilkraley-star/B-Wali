@@ -45,9 +45,12 @@ import { startBubbleWatcher } from "./src/bubble";
       if (!isFatal) { prev?.(error, isFatal); return; }
       try {
         const { Alert } = require("react-native");
-        // Détail technique affiché temporairement, pour diagnostiquer à distance sans accès aux logs du téléphone.
+        // Message simple ; le détail technique n'apparaît que si on le demande (pour l'envoyer à l'équipe).
         const detail = String(error?.stack || error?.message || error).slice(0, 500);
-        Alert.alert("Oups, un problème est survenu", "Continue d'utiliser Wali normalement ; si l'écran reste figé, reviens en arrière.\n\n" + detail);
+        Alert.alert("Oups, un problème est survenu", "Continue d'utiliser Wali normalement ; si l'écran reste figé, reviens en arrière.", [
+          { text: "Voir le détail", onPress: () => Alert.alert("Détail pour l'équipe Wali", detail) },
+          { text: "OK" },
+        ]);
       } catch {}
     });
   }

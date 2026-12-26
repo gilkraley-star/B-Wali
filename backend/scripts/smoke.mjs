@@ -142,6 +142,20 @@ const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
   check("la fille retrouve la conversation dans sa liste, avec le vrai nom de la pro", r.status === 200 && r.data.some((c) => c.id === convId && c.with.fullName === "Mireille Test"));
   r = await call("POST", `/messages/conversations/${convId}/report`, { token: fille, body: { reason: "Message inapproprié" } });
   check("signalement d'une conversation", r.status === 201);
+  r = await call("GET", "/admin/dm-reports", { token: admin });
+  const dmRep = r.data.find((x) => x.reason === "Message inapproprié");
+  check("l'admin voit le signalement, sans le contenu ni l'identité de la fille anonyme", !!dmRep && dmRep.girl === "Utilisatrice anonyme" && !JSON.stringify(r.data).includes("mes règles"));
+  r = await call("POST", `/admin/dm-reports/${dmRep.id}/close`, { token: admin, body: {} });
+  check("signalement traité par l'admin", r.status === 200);
+  r = await call("GET", "/admin/dm-reports", { token: fille });
+  check("signalements privés interdits aux utilisatrices", r.status === 403);
+  r = await call("GET", "/messages/unread", { token: pro });
+  check("compteur de messages non lus (déjà lu)", r.status === 200 && r.data.count === 0, JSON.stringify(r.data));
+  await call("POST", `/messages/conversations/${convId}`, { token: fille, body: { body: "Merci beaucoup." } });
+  r = await call("GET", "/messages/unread", { token: pro });
+  check("compteur de messages non lus (nouveau message)", r.data.count === 1, JSON.stringify(r.data));
+  r = await call("POST", `/messages/conversations/${convId}`, { token: fille, body: { body: "   " } });
+  check("message vide refusé proprement (400)", r.status === 400);
   r = await call("POST", `/messages/conversations/${convId}/block`, { token: fille, body: {} });
   check("blocage d'une conversation", r.status === 200);
   r = await call("POST", `/messages/conversations/${convId}`, { token: pro, body: { body: "Tu es là ?" } });
@@ -150,6 +164,24 @@ const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
   const autreFille = r.data.token;
   r = await call("GET", `/messages/conversations/${convId}`, { token: autreFille });
   check("une autre utilisatrice ne peut pas lire une conversation qui n'est pas la sienne", r.status === 404);
+
+  // 6ter. Suppression d'un compte qui a écrit partout (avant : erreur, et arrêt du serveur)
+  r = await call("POST", "/messages/start", { token: autreFille, body: { proId: mireilleId } });
+  await call("POST", `/messages/conversations/${r.data.id}`, { token: autreFille, body: { body: "Coucou" } });
+  await call("POST", `/messages/conversations/${r.data.id}/report`, { token: autreFille, body: { reason: "Essai" } });
+  r = await call("GET", "/forum/categories", { token: autreFille });
+  const catDel = r.data.find((c) => c.parentId) || r.data[0];
+  r = await call("POST", "/forum/posts", { token: autreFille, body: { categoryId: catDel.id, title: "Sujet à supprimer", body: "Bonjour les filles" } });
+  const postDel = r.data.id;
+  r = await call("POST", `/forum/posts/${postDel}/comments`, { token: fille, body: { body: "Bienvenue" } });
+  check("sujet et réponse avant suppression", !!postDel && r.status === 201);
+  await call("POST", "/forum/reports", { token: fille, body: { postId: postDel, reason: "AUTRE" } });
+  r = await call("DELETE", "/auth/account", { token: autreFille });
+  check("suppression du compte avec toutes ses données", r.status === 204, JSON.stringify(r));
+  r = await call("GET", `/forum/posts/${postDel}`, { token: fille });
+  check("ses sujets ont disparu", r.status === 404);
+  r = await call("GET", "/health");
+  check("le serveur tourne toujours", r.status === 200);
 
   // 7. Désactivation immédiate d'un compte
   r = await call("GET", "/admin/users", { token: admin });

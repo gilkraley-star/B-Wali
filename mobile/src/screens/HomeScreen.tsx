@@ -12,6 +12,7 @@ import HomeCarousel from "../components/HomeCarousel";
 import PendingNotice from "../components/PendingNotice";
 import { FadeUp, Float, Pulse, Wiggle } from "../components/anim";
 import { useI18n } from "../i18n";
+import { useRealtime } from "../realtime/realtime";
 
 interface Estimate { nextEstimatedStart: string | null; disclaimer: string }
 
@@ -43,6 +44,11 @@ export default function HomeScreen({ navigation }: any) {
   const [welcome, setWelcome] = useState<string | null>(null);
   useEffect(() => { (async () => { try { const w = await AsyncStorage.getItem("wali.welcome"); if (w) { await AsyncStorage.removeItem("wali.welcome"); setWelcome(w); } } catch {} })(); }, []);
   const isPro = ["PROFESSIONNELLE", "COACH", "FORMATRICE", "PARTENAIRE"].includes(user?.role || "");
+  // Pastille « nouveaux messages » : visible seulement quand il y en a.
+  const [unread, setUnread] = useState(0);
+  const loadUnread = useCallback(() => { apiRequest<{ count: number }>("/messages/unread", { silent: true }).then((r) => setUnread(r.count)).catch(() => {}); }, []);
+  useFocusEffect(loadUnread);
+  useRealtime((e) => { if (e.t === "dm") loadUnread(); });
   const topPad = useTopPad();
   const sosN = React.useRef(0); const sosT = React.useRef<any>(null);
   const sosPress = () => {
@@ -69,6 +75,7 @@ export default function HomeScreen({ navigation }: any) {
             <Text style={s.hello}>{t("home_hello")}</Text>
             <Text style={s.name} numberOfLines={1}>{user?.pseudonyme} 💕</Text>
           </View>
+          {unread > 0 && <TouchableOpacity style={s.proMini} onPress={() => navigation.navigate(isPro ? "ProInbox" : "MesConversations")} accessibilityRole="button" accessibilityLabel={`${t("dm_unread")} : ${unread}`}><Text style={s.proMiniT}>💌</Text><View style={s.badge}><Text style={s.badgeT}>{unread > 9 ? "9+" : unread}</Text></View></TouchableOpacity>}
           {isPro && <TouchableOpacity style={s.proMini} onPress={() => navigation.navigate("ProSpace")} accessibilityRole="button"><Text style={s.proMiniT}>{user?.role === "PARTENAIRE" ? "🤝" : "🩺"}</Text></TouchableOpacity>}
           {user?.role === "ADMIN" && <TouchableOpacity style={s.proMini} onPress={() => navigation.navigate("Admin")} accessibilityRole="button"><Text style={s.proMiniT}>🛠️</Text></TouchableOpacity>}
           <Pulse><TouchableOpacity style={s.sos} onPress={sosPress} accessibilityRole="button" accessibilityLabel={t("home_sos_a11y")}><Text style={s.sosT}>SOS</Text></TouchableOpacity></Pulse>
@@ -114,6 +121,7 @@ const s = StyleSheet.create({
   sosT: { color: "#fff", fontFamily: "Inter_700Bold", fontWeight: "800", fontSize: 12, letterSpacing: 0.5 },
   head: { flexDirection: "row", alignItems: "center", gap: 10 },
   proMini: { width: 40, height: 40, borderRadius: 20, backgroundColor: "#fff", alignItems: "center", justifyContent: "center", shadowColor: "#3B1D33", shadowOpacity: 0.1, shadowRadius: 6, elevation: 2 }, proMiniT: { fontSize: 19 },
+  badge: { position: "absolute", top: -3, right: -3, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, backgroundColor: "#FF5470", alignItems: "center", justifyContent: "center" }, badgeT: { color: "#fff", fontSize: 10.5, fontFamily: "Inter_700Bold" },
   logo: { width: 50, height: 50, borderRadius: 25, backgroundColor: "#fff", alignItems: "center", justifyContent: "center", shadowColor: "#3B1D33", shadowOpacity: 0.1, shadowRadius: 8, shadowOffset: { width: 0, height: 4 }, elevation: 3 },
   hello: { color: "#FF5470", fontSize: 13, fontFamily: "Inter_700Bold" },
   name: { fontFamily: "Poppins_800ExtraBold", fontSize: 23, color: "#3B1D33", lineHeight: 28 },

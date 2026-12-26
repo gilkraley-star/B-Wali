@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { apiRequest } from "../api/client";
+import { addDays, averageLength, keyOf, parseKey } from "./cycleCalc";
 
 // Le cycle marche SANS internet : tout est gardé d'abord sur le téléphone, et envoyé au serveur
 // (pour ne pas le perdre si le téléphone casse) dès qu'il y a du réseau. Le calcul se fait sur le téléphone.
@@ -73,19 +74,12 @@ export async function removePeriod(id: string): Promise<LocalPeriod[]> {
   return loadLocalPeriods();
 }
 
-/** Estimation calculée sur le téléphone, même règle que le serveur (moyenne des derniers cycles). */
+/** Estimation calculée sur le téléphone (moyenne des derniers cycles, voir cycleCalc.ts). */
 export function estimateLocal(periods: LocalPeriod[], defaultLen = 28): LocalEstimate {
-  const recent = [...periods].sort((a, b) => b.startDate.localeCompare(a.startDate)).slice(0, 6);
-  if (recent.length === 0) return { averageCycleLength: null, nextEstimatedStart: null };
-  if (recent.length < 2) return { averageCycleLength: defaultLen, nextEstimatedStart: new Date(Date.parse(recent[0].startDate) + defaultLen * 86400000).toISOString().slice(0, 10) };
-  const day = 86400000;
-  const diffs: number[] = [];
-  for (let i = 0; i < recent.length - 1; i++) {
-    diffs.push((Date.parse(recent[i].startDate) - Date.parse(recent[i + 1].startDate)) / day);
-  }
-  const avg = Math.round(diffs.reduce((a, b) => a + b, 0) / diffs.length);
-  const next = new Date(Date.parse(recent[0].startDate) + avg * day);
-  return { averageCycleLength: avg, nextEstimatedStart: next.toISOString().slice(0, 10) };
+  if (!periods.length) return { averageCycleLength: null, nextEstimatedStart: null };
+  const last = periods.reduce((a, p) => (p.startDate > a ? p.startDate : a), "");
+  const avg = averageLength(periods, defaultLen);
+  return { averageCycleLength: avg, nextEstimatedStart: keyOf(addDays(parseKey(last), avg)) };
 }
 
 /**
