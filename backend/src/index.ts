@@ -128,16 +128,14 @@ const PORT = process.env.PORT || 4000;
 const server = http.createServer(app);
 attachRealtime(server);
 
-// Répare une bascule déjà vue : quand SQLite a lui-même rempli une colonne DateTime ajoutée
-// (ForumPost.lastActivityAt) via son propre CURRENT_TIMESTAMP, le format stocké ("2026-11-18
-// 13:51:47", avec un espace) n'est pas celui que Prisma écrit lui-même ("…T…Z") et le fait
-// planter dès qu'il essaie de le relire (ex. le classement d'Entre Nous). Sans danger à relancer :
-// ne touche que les lignes encore au mauvais format.
+// Dates du forum (lastActivityAt). Prisma écrit un NOMBRE (millisecondes) ; tout autre format le fait planter.
+//  1. "1798488485811.000Z" : date abîmée par une ancienne version de cette réparation, à chaque redémarrage. On remet le nombre.
+//  2. "2026-11-18 13:51:47" : date écrite par SQLite lui-même quand la colonne a été ajoutée. On la range aussi en nombre, pour que le tri reste juste.
+// On ne touche JAMAIS à une ligne déjà rangée en nombre. Sans danger à relancer.
 async function repairLegacyDates() {
   try {
-    await prisma.$executeRawUnsafe(
-      `UPDATE ForumPost SET lastActivityAt = REPLACE(lastActivityAt, ' ', 'T') || '.000Z' WHERE lastActivityAt NOT LIKE '%T%'`
-    );
+    await prisma.$executeRawUnsafe(`UPDATE ForumPost SET lastActivityAt = CAST(lastActivityAt AS INTEGER) WHERE typeof(lastActivityAt) = 'text' AND lastActivityAt NOT LIKE '%-%'`);
+    await prisma.$executeRawUnsafe(`UPDATE ForumPost SET lastActivityAt = CAST(strftime('%s', lastActivityAt) AS INTEGER) * 1000 WHERE typeof(lastActivityAt) = 'text' AND strftime('%s', lastActivityAt) IS NOT NULL`);
   } catch (e) {
     console.error("Réparation des dates du forum : échec (non bloquant)", e);
   }

@@ -64,11 +64,14 @@
 
   async function load(){
     try {
+      // Une rubrique en panne ne doit pas vider toute la page.
+      var bad = [], one = function(p){ return api(p).catch(function(e){ if (!token) throw e; bad.push(e.message); return p === "/admin/stats" ? state.stats : []; }); };
       var res = await Promise.all([
-        api("/admin/stats"), api("/admin/queue?status=" + state.filter), api("/admin/users"),
-        api("/admin/courses"), api("/admin/reports"), api("/admin/audit"), api("/admin/reported-users"), api("/admin/cert-templates"), api("/admin/announcements"), api("/admin/forum-categories"), api("/admin/health-centers"), api("/admin/contents"), api("/admin/forum-posts"), api("/admin/article-categories"), api("/admin/dm-reports"), api("/admin/payments")
+        one("/admin/stats"), one("/admin/queue?status=" + state.filter), one("/admin/users"),
+        one("/admin/courses"), one("/admin/reports"), one("/admin/audit"), one("/admin/reported-users"), one("/admin/cert-templates"), one("/admin/announcements"), one("/admin/forum-categories"), one("/admin/health-centers"), one("/admin/contents"), one("/admin/forum-posts"), one("/admin/article-categories"), one("/admin/dm-reports"), one("/admin/payments")
       ]);
       state.stats = res[0]; state.queue = res[1]; state.users = res[2]; state.courses = res[3]; state.reports = res[4]; state.audit = res[5]; state.reported = res[6]; state.tpls = res[7]; state.anns = res[8]; state.fcats = res[9]; state.hcs = res[10]; state.contents = res[11]; state.fposts = res[12]; state.acats = res[13]; state.dmreps = res[14]; state.pays = res[15];
+      if (bad.length) state.msg = { text: "Une rubrique n’a pas pu se charger : " + bad[0], kind: "err" };
     } catch(e){ if (token) flash(e.message, "err"); return; }
     render();
   }
