@@ -16,6 +16,7 @@ const AV = ["#FF8FA3", "#9B7BEA", "#4FB89A", "#F4A261", "#5AA9E6", "#E76F9A", "#
 const avColor = (n: string) => AV[[...n].reduce((a, c) => a + c.charCodeAt(0), 0) % AV.length];
 const dayLabel = (d?: string) => { if (!d) return ""; const x = new Date(d), n = new Date(); const diff = Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime() - new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()) / 86400000); return diff === 0 ? "Aujourd'hui" : diff === 1 ? "Hier" : x.toLocaleDateString("fr-FR", { day: "numeric", month: "long" }); };
 
+const withFlag = (a: { pseudonyme: string; flag?: string }) => (a.flag ? a.flag + " " : "") + a.pseudonyme;
 interface Comment {
   id: string;
   body: string;
@@ -24,8 +25,8 @@ interface Comment {
   durationSec?: number | null;
   createdAt?: string;
   mine?: boolean;
-  replyTo?: { id: string; body: string; mediaType?: string | null; author: { pseudonyme: string } } | null;
-  author: { pseudonyme: string };
+  replyTo?: { id: string; body: string; mediaType?: string | null; author: { pseudonyme: string; flag?: string } } | null;
+  author: { pseudonyme: string; flag?: string };
   reactionCounts?: Record<string, number>;
   myReaction?: string | null;
 }
@@ -43,7 +44,7 @@ interface Post {
   id: string;
   title: string;
   body: string;
-  author: { pseudonyme: string };
+  author: { pseudonyme: string; flag?: string };
   comments: Comment[];
   maxMessages?: number;
   retentionHours?: number;
@@ -314,13 +315,13 @@ export default function ThreadScreen({ route, navigation }: any) {
               <View style={{ flexDirection: "row", justifyContent: mine ? "flex-end" : "flex-start", alignItems: "flex-end", marginTop: sameAsPrev ? 2 : 10 }}>
                 {!mine && (sameAsNext ? <View style={{ width: 34 }} /> : <View style={[styles.avatar, { backgroundColor: avColor(name) }]}><Text style={styles.avatarT}>{name.trim().charAt(0).toUpperCase() || "?"}</Text></View>)}
                 <View style={{ maxWidth: "80%", alignItems: mine ? "flex-end" : "flex-start" }}>
-                  {!mine && !sameAsPrev ? <Text style={[styles.who, { color: avColor(name) }]}>{name}</Text> : null}
+                  {!mine && !sameAsPrev ? <Text style={[styles.who, { color: avColor(name) }]}>{withFlag(item.author)}</Text> : null}
                   <TouchableOpacity activeOpacity={0.9} onLongPress={() => setMenu(item.first ? { isPost: true } : { c: item })}
                     style={[styles.bubble, mine ? styles.mine : styles.other, mine ? (!sameAsNext && { borderBottomRightRadius: 4 }) : (!sameAsNext && { borderBottomLeftRadius: 4 }), item.first && { borderWidth: 1.5, borderColor: "#F2B8C6" }]}>
                     {item.first ? <Text style={[styles.topic, mine && { color: "#fff" }]}>{post.title}</Text> : null}
                     {item.replyTo ? (
                       <View style={[styles.quote, mine ? { backgroundColor: "rgba(255,255,255,0.22)", borderLeftColor: "#fff" } : null]}>
-                        <Text style={[styles.quoteWho, mine && { color: "#fff" }]} numberOfLines={1}>{item.replyTo.author.pseudonyme}</Text>
+                        <Text style={[styles.quoteWho, mine && { color: "#fff" }]} numberOfLines={1}>{withFlag(item.replyTo.author)}</Text>
                         <Text style={[styles.quoteT, mine && { color: "#FFE9EE" }]} numberOfLines={2}>{item.replyTo.body || (item.replyTo.mediaType === "audio" ? "🎤 Message vocal" : item.replyTo.mediaType === "video" ? "🎬 Vidéo" : "🖼️ Photo")}</Text>
                       </View>) : null}
                     {!!item.body && <Text style={[styles.msg, mine && { color: "#fff" }]}>{item.body}</Text>}
@@ -341,7 +342,7 @@ export default function ThreadScreen({ route, navigation }: any) {
       {quoted ? (
         <View style={styles.quoteBar}>
           <View style={styles.quoteBarIn}>
-            <Text style={styles.quoteWho} numberOfLines={1}>↩️ {quoted.author.pseudonyme}</Text>
+            <Text style={styles.quoteWho} numberOfLines={1}>↩️ {withFlag(quoted.author)}</Text>
             <Text style={styles.quoteT} numberOfLines={1}>{quoted.body || (quoted.mediaType === "audio" ? "🎤 Message vocal" : quoted.mediaType === "video" ? "🎬 Vidéo" : "🖼️ Photo")}</Text>
           </View>
           <TouchableOpacity onPress={() => setQuoted(null)} style={styles.roundSmall}><Text style={{ fontSize: 15, color: "#8C7A86" }}>✕</Text></TouchableOpacity>

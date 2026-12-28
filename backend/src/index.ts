@@ -1,5 +1,7 @@
 import "./utils/asyncErrors"; // en premier : protège toutes les routes
 import { startRetentionJob } from "./utils/retention";
+import { loadNewContent } from "./utils/contentLoader";
+import { startRates } from "./utils/money";
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
@@ -20,6 +22,7 @@ import assistantRoutes from "./routes/assistant";
 import liveRoutes from "./routes/live";
 import messagesRoutes from "./routes/messages";
 import gamesRoutes from "./routes/games";
+import ludoRoutes from "./routes/ludo";
 import path from "path";
 import { UPLOAD_DIR } from "./utils/uploads";
 import { prisma } from "./db";
@@ -93,6 +96,7 @@ app.use("/api/pro", proRoutes);
 app.use("/api/catalog", catalogRoutes);
 app.use("/api/stories", storiesRoutes);
 app.use("/api/games", gamesRoutes);
+app.use("/api/ludo", ludoRoutes);
 app.use("/api/live", liveRoutes);
 app.use("/api/assistant", assistantRoutes);
 app.use("/api/messages", messagesRoutes);
@@ -143,5 +147,7 @@ repairLegacyDates().finally(() => {
   server.listen(PORT, () => {
     console.log(`Wali API démarrée sur le port ${PORT}`);
     startRetentionJob();
+    startRates();
+    loadNewContent().catch((e) => console.error("[contenu]", e));
   });
 });

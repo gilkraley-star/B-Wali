@@ -4,6 +4,7 @@ import { ApiError, apiOrigin, apiRequest } from "../api/client";
 import { colors, spacing } from "../theme/colors";
 import { Card, PrimaryButton, ScreenTitle } from "../theme/ui";
 import { useI18n } from "../i18n";
+import PayCard from "../components/PayCard";
 
 // Fiche d'une formation : description, profil de la formatrice, puis inscription avec les VRAIES informations
 // (elles serviront à écrire le nom de l'apprenante sur l'attestation).
@@ -14,8 +15,11 @@ export default function CourseScreen({ route, navigation }: any) {
   const [d, setD] = useState(""); const [m, setM] = useState(""); const [y, setY] = useState("");
   const [place, setPlace] = useState("");
   const [busy, setBusy] = useState(false);
+  const [full, setFull] = useState(false);
+  const outline = String(c.outlineMd || "").replace(/[#*]/g, "").trim();
   const [form, setForm] = useState(false);
-  const enrolled = !!route.params.enrolled;
+  const [mine, setMine] = useState<any>(route.params.mine || null);
+  const enrolled = !!mine;
 
   async function submit() {
     const dd = d.padStart(2, "0"), mm = m.padStart(2, "0");
@@ -24,7 +28,8 @@ export default function CourseScreen({ route, navigation }: any) {
     if (place.trim().length < 2) return Alert.alert(t("course_birthplace_title"), t("course_birthplace_hint"));
     setBusy(true);
     try {
-      await apiRequest(`/catalog/courses/${c.slug}/enroll`, { method: "POST", body: { fullName: fullName.trim(), birthDate: `${y}-${mm}-${dd}`, birthPlace: place.trim() } });
+      const r = await apiRequest<any>(`/catalog/courses/${c.slug}/enroll`, { method: "POST", body: { fullName: fullName.trim(), birthDate: `${y}-${mm}-${dd}`, birthPlace: place.trim() } });
+      if (r.payStatus === "A_PAYER") { setMine(r); setForm(false); setBusy(false); return; } // formation payante : on montre comment payer
       Alert.alert(t("course_enroll_ok_title"), t("course_enroll_ok"));
       navigation.goBack();
     } catch (e) { Alert.alert(t("course_oops"), e instanceof ApiError ? e.message : t("course_retry_later")); }
@@ -37,11 +42,11 @@ export default function CourseScreen({ route, navigation }: any) {
         <ScreenTitle>{c.icon} {c.title}</ScreenTitle>
         {c.partner ? <Text style={s.meta}>{t("course_with_partner")} {c.partner}</Text> : null}
         <Text style={s.body}>{c.summary}</Text>
-        {c.outlineMd ? <Card><Text style={s.h}>{t("course_outline")}</Text><Text style={s.body}>{String(c.outlineMd).replace(/[#*]/g, "").trim()}</Text></Card> : null}
-        <Text style={s.meta}>⏱ {c.durationMin >= 60 ? (c.durationMin / 60).toString().replace(".", ",") + " h" : c.durationMin + " min"} · {t("course_cert_after_test")}</Text>
+        {c.outlineMd ? <Card><Text style={s.h}>{t("course_outline")}</Text><Text style={s.body} numberOfLines={full ? undefined : 9}>{outline}</Text>{outline.length > 380 || outline.split("\n").length > 9 ? <Text style={{ color: colors.rose, fontWeight: "700", paddingVertical: 6 }} onPress={() => setFull(!full)}>{full ? "Réduire ▲" : "Voir tout le programme ▼"}</Text> : null}</Card> : null}
+        <Text style={s.meta}>⏱ {c.durationMin >= 60 ? (c.durationMin / 60).toString().replace(".", ",") + " h" : c.durationMin + " min"} · {c.certified === false ? t("formations_no_cert") : c.hasTest === false ? t("formations_cert_end") : t("course_cert_after_test")}</Text>
         {c.startsAt ? <Text style={s.meta}>📅 {new Date(c.startsAt).toLocaleString(lang === "en" ? "en-US" : "fr-FR", { dateStyle: "full", timeStyle: "short" })}</Text> : null}
         {c.location ? <Text style={s.meta}>📍 {c.location}</Text> : null}
-        {!c.author && c.trainerName ? <Card><Text style={s.h}>{c.author.role === "PARTENAIRE" ? t("course_offered_by") : t("course_your_trainer")}</Text><Text style={s.body}>{c.trainerName}{c.trainerTitle ? " · " + c.trainerTitle : ""}</Text></Card> : null}
+        {!c.author && c.trainerName ? <Card><Text style={s.h}>{t("course_your_trainer")}</Text><Text style={s.body}>{c.trainerName}{c.trainerTitle ? " · " + c.trainerTitle : ""}</Text></Card> : null}
         {c.author ? (
           <Card>
             <Text style={s.h}>{t("course_your_trainer")}</Text>
@@ -53,7 +58,8 @@ export default function CourseScreen({ route, navigation }: any) {
               </View>
             </View>
           </Card>) : null}
-        {enrolled ? <Text style={s.ok}>{t("course_already_enrolled")}</Text> : !form ? (
+        {c.priceFcfa && !enrolled ? <Card><Text style={s.h}>💳 {c.priceText}{c.priceLocal ? ` (environ ${c.priceLocal})` : ""}</Text><Text style={s.body}>Tu t'inscris d'abord, puis tu paies par Mobile Money. L'accès s'ouvre dès que l'équipe a vérifié ton paiement.</Text></Card> : null}
+        {enrolled && mine.payStatus && !["GRATUIT", "PAYE"].includes(mine.payStatus) ? <PayCard slug={c.slug} e={mine} onChange={setMine} /> : enrolled ? <Text style={s.ok}>{t("course_already_enrolled")}</Text> : !form ? (
           <PrimaryButton title={t("course_enroll_now")} onPress={() => setForm(true)} />
         ) : (
           <Card>

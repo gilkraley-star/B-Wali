@@ -13,6 +13,9 @@ import { Modal } from "react-native";
 import { KeyboardTapDismiss, Backdrop } from "../theme/kb";
 import SosChip from "../components/SosChip";
 import { FadeUp } from "../components/anim";
+import CountryPicker from "../components/CountryPicker";
+import { clearApiCache } from "../api/client";
+import { setThemeMode, themeMode } from "../theme/dark";
 
 // Réglages (maquette) : profil, invitation, langue, confidentialité, déconnexion, suppression du compte.
 const MONTHS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
@@ -35,6 +38,7 @@ export default function SettingsScreen({ navigation }: any) {
   const [anon, setAnon] = useState(u?.anonymousDefault ?? false);
   const [remind, setRemind] = useState(false);
   const [sounds, setSounds] = useState(true);
+  const [, redraw] = useState(0);
   const [lock, setLockState] = useState<Lock>(null);
   const [flow, setFlow] = useState<null | { step: "verify" | "type" | "new" | "again"; type?: "pin" | "pattern"; first?: string; err?: string }>(null);
   useEffect(() => { getLock().then(setLockState); }, []);
@@ -95,6 +99,12 @@ export default function SettingsScreen({ navigation }: any) {
         <SosContactCard />
         <BubbleToggle />
 
+        <Text style={s.sec}>MON PAYS</Text>
+        <CountryPicker value={u?.country || "CF"} note="Centres de santé, idées de revenus et drapeau" onChange={async (c) => {
+          try { await apiRequest("/auth/privacy", { method: "PATCH", body: { country: c } }); await clearApiCache(); await refreshUser(); }
+          catch (e: any) { if (e?.status) Alert.alert("Pays", e.message); }
+        }} />
+
         <Text style={s.sec}>LANGUE</Text>
         <View style={s.seg}>
           {([["fr", "Français"], ["en", "English"]] as const).map(([k, l]) => (
@@ -102,6 +112,15 @@ export default function SettingsScreen({ navigation }: any) {
               <Text style={[s.segT, lang === k && { color: "#fff" }]}>{l}</Text>
             </TouchableOpacity>))}
         </View>
+
+        <Text style={s.sec}>{t("settings_theme").toUpperCase()}</Text>
+        <View style={s.seg}>
+          {([["clair", "☀️ " + t("theme_light")], ["sombre", "🌙 " + t("theme_dark")], ["auto", "🌗 " + t("theme_auto")]] as const).map(([k, l]) => (
+            <TouchableOpacity key={k} style={[s.segB, themeMode() === k && s.segOn]} onPress={() => { setThemeMode(k); redraw((n) => n + 1); }} activeOpacity={0.85} accessibilityRole="button" accessibilityState={{ selected: themeMode() === k }}>
+              <Text style={[s.segT, themeMode() === k && { color: "#fff" }]}>{l}</Text>
+            </TouchableOpacity>))}
+        </View>
+        <Text style={[s.togH, { marginTop: 6 }]}>{t("theme_auto_hint")}</Text>
 
         <Text style={s.sec}>CONFIDENTIALITÉ</Text>
         <Toggle label="Participer à la communauté" hint="Si tu éteins, tu peux lire sans que ton pseudo apparaisse." value={forum} onChange={(v) => { setForum(v); privacy({ participatesForum: v }); }} />

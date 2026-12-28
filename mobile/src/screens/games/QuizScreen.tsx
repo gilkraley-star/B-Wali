@@ -1,113 +1,123 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { Animated, Easing, FlatList, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { play as snd } from "../../games/sounds";
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { colors, radius, spacing } from "../../theme/colors";
-import { MAX_LEVEL, PASS_MARK, QuizKind, TIER_NAMES, questionsFor, tierOf } from "../../games/quiz";
-import { loadLocal, submitQuiz } from "../../games/gamesStore";
+import { Kind2, MAX2, PASS2, PER_LEVEL, Q2, questions2, themeOf } from "../../games/quiz2";
+import { loadLocal, submitQuiz2 } from "../../games/gamesStore";
+import { EndSheet, F, GBtn, Hero, Pop, Shake, useTimers } from "../../games/kit";
+
+const TIME = 25; // secondes par question (le chrono peut être coupé)
+const CHEER = ["Bravo !", "Super !", "Bien joué !", "Excellent !", "Tu gères !"];
+const LETTER = ["A", "B", "C", "D"];
 
 export default function QuizScreen({ route, navigation }: any) {
-  const kind: QuizKind = route.params?.kind === "english" ? "english" : "culture";
-  const key = "quiz-" + kind;
-  const [step, setStep] = useState<"menu" | "play" | "end">("menu");
-  const [level, setLevel] = useState(1);
+  const kind: Kind2 = route.params?.kind === "english" ? "english" : "culture";
+  const en = kind === "english";
   const [open, setOpen] = useState(1);
+  const [best, setBest] = useState<Record<string, number>>({});
+  const [level, setLevel] = useState<number | null>(null);
+  const [qs, setQs] = useState<Q2[]>([]);
   const [i, setI] = useState(0);
-  const [answers, setAnswers] = useState<boolean[]>([]);
-  const [earned, setEarned] = useState(0);
+  const [ans, setAns] = useState<number[]>([]);
+  const [combo, setCombo] = useState(0);
+  const [half, setHalf] = useState<number[]>([]); // choix retirés par le joker
+  const [joker, setJoker] = useState(true);
+  const [timed, setTimed] = useState(true);
+  const [end, setEnd] = useState<{ right: number; earned: number } | null>(null);
+  const [bad, setBad] = useState(0);
+  const bar = useRef(new Animated.Value(1)).current;
+  const { after, clear } = useTimers();
+  const list = useRef<FlatList>(null);
 
-  useEffect(() => { navigation.setOptions({ title: kind === "english" ? "Quiz d'anglais 🇬🇧" : "Quiz de culture ❓" }); }, [kind]);
-  useEffect(() => { loadLocal().then((g) => { const o = g.open[key] || 1; setOpen(o); setLevel(Math.min(o, MAX_LEVEL)); }); }, []);
+  const refresh = () => loadLocal().then((g) => { setOpen(Math.min(MAX2, g.open["quiz-" + kind] || 1)); setBest(g.best || {}); });
+  useEffect(() => { navigation.setOptions({ title: en ? "Quiz d'anglais 🇬🇧" : "Quiz de culture 🧠" }); refresh(); }, [kind]);
 
-  const qs = questionsFor(kind, level);
-  const tierName = TIER_NAMES[kind][tierOf(kind, level)];
-  const answered = answers.length > i;
-  const q = qs[Math.min(i, 4)];
-  const right = answers.filter((a, k) => a === qs[k][3]).length;
-  const passed = right >= PASS_MARK;
+  const done = ans.length > i;
+  useEffect(() => { // chrono de la question
+    if (level === null || end || done || !timed) { bar.stopAnimation(); return; }
+    bar.setValue(1);
+    const a = Animated.timing(bar, { toValue: 0, duration: TIME * 1000, easing: Easing.linear, useNativeDriver: false });
+    a.start(({ finished }) => { if (finished) pick(-1); });
+    return () => a.stop();
+  }, [level, i, done, timed, !!end]);
 
-  function start() { setI(0); setAnswers([]); setStep("play"); }
-  function pick(v: boolean) { if (!answered) { snd(v === qs[i][3] ? "good" : "bad"); setAnswers([...answers, v]); } }
+  function start(n: number) { clear(); setLevel(n); setQs(questions2(kind, n)); setI(0); setAns([]); setCombo(0); setHalf([]); setJoker(true); setEnd(null); }
+  function pick(c: number) {
+    if (ans.length > i) return;
+    const ok = c === qs[i].right;
+    snd(ok ? "good" : "bad"); setAns((a) => (a.length > i ? a : [...a, c])); setCombo(ok ? combo + 1 : 0); if (!ok) setBad((n) => n + 1);
+  }
   async function next() {
-    if (i < 4) { setI(i + 1); return; }
-    const r = answers.filter((a, k) => a === qs[k][3]).length;
-    setEarned(await submitQuiz(kind, level, answers, r));
-    if (r >= PASS_MARK) setOpen(Math.max(open, level + 1));
-    setStep("end");
+    if (i < PER_LEVEL - 1) { setI(i + 1); setHalf([]); return; }
+    const right = ans.filter((a, k) => a === qs[k].right).length;
+    const earned = await submitQuiz2(kind, level!, ans, right);
+    snd(right >= PASS2 ? "win" : "lose"); setEnd({ right, earned }); refresh();
   }
+  function useJoker() { const q = qs[i]; const w = q.choices.map((_, k) => k).filter((k) => k !== q.right); const keep = w[Math.floor(Math.random() * w.length)]; setHalf(w.filter((k) => k !== keep)); setJoker(false); snd("tap"); }
 
-  if (step === "menu") {
-    const jumps = (kind === "english" ? [1, 17, 34, 51, 71, 86, 100] : [1, 10, 33, 50, 67, 100]);
+  if (level === null) {
+    const rows = Array.from({ length: MAX2 / 4 }, (_, r) => [1, 2, 3, 4].map((c) => r * 4 + c));
     return (
-      <ScrollView style={s.c} contentContainerStyle={{ padding: spacing.lg }}>
-        <View style={s.hero}><Text style={s.heroLabel}>Niveau</Text>
-          <Text style={s.heroNum}>{level} <Text style={s.heroSmall}>sur {MAX_LEVEL}</Text></Text>
-          <View style={s.chip}><Text style={s.chipText}>{tierName}</Text></View>
-          <Text style={s.heroHint}>5 questions · Vrai ou Faux · {PASS_MARK} bonnes réponses pour ouvrir le niveau suivant</Text></View>
-        <TouchableOpacity style={s.cta} onPress={start}><Text style={s.ctaText}>▶ Jouer le niveau {level}</Text></TouchableOpacity>
-        <View style={{ flexDirection: "row", gap: 10, marginTop: 12 }}>
-          <TouchableOpacity style={s.ghost} onPress={() => setLevel(Math.max(1, level - 1))}><Text style={s.ghostText}>‹ Précédent</Text></TouchableOpacity>
-          <TouchableOpacity style={s.ghost} onPress={() => level < open && setLevel(level + 1)}><Text style={s.ghostText}>Suivant ›</Text></TouchableOpacity>
-        </View>
-        <Text style={s.h}>Aller plus loin</Text>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          {jumps.map((n) => { const lock = n > open; return (
-            <TouchableOpacity key={n} disabled={lock} onPress={() => setLevel(n)} style={[s.jump, lock && { backgroundColor: "#EEE6EC" }]}>
-              <Text style={[s.jumpText, lock && { color: "#A596A0" }]}>{lock ? "🔒 " : ""}Niveau {n}</Text></TouchableOpacity>); })}
-        </View>
-      </ScrollView>
+      <FlatList ref={list} style={s.c} contentContainerStyle={{ padding: 18, paddingBottom: 40 }} data={rows} keyExtractor={(r) => String(r[0])}
+        ListHeaderComponent={
+          <View style={{ marginBottom: 14 }}>
+            <Hero e={en ? "🇬🇧" : "🧠"} colors={en ? ["#4C6FFF", "#8E5CFF"] : ["#8E5CFF", "#FF5470"]} title={`Niveau ${open}`} text={`${themeOf(kind, open)} · ${PER_LEVEL} questions, ${PASS2} bonnes réponses pour passer.`} />
+            <GBtn title={`▶ Jouer le niveau ${open}`} onPress={() => start(open)} />
+            <TouchableOpacity onPress={() => setTimed(!timed)} style={s.timer} accessibilityRole="switch" accessibilityState={{ checked: timed }}><Text style={s.timerT}>{timed ? `⏱️ Chrono : ${TIME} s par question` : "🌿 Sans chrono, à mon rythme"}</Text><Text style={s.link}>Changer</Text></TouchableOpacity>
+          </View>}
+        renderItem={({ item }) => (
+          <View style={{ flexDirection: "row", gap: 10, marginBottom: 10 }}>
+            {item.map((n: number) => { const lock = n > open, b = best[`q2-${kind}-${n}`] || 0, st = b >= 8 ? 3 : b === 7 ? 2 : b >= PASS2 ? 1 : 0; return (
+              <TouchableOpacity key={n} disabled={lock} onPress={() => start(n)} style={[s.lv, lock && { backgroundColor: "#EFE4EA" }, n === open && { borderColor: "#FF5470" }]} accessibilityLabel={`Niveau ${n}${lock ? ", fermé" : ""}`}>
+                <Text style={[s.lvN, lock && { color: "#A596A0" }]}>{lock ? "🔒" : n}</Text>
+                <Text style={{ fontSize: 9, opacity: st ? 1 : 0.25 }}>{lock ? " " : "⭐".repeat(Math.max(1, st))}</Text>
+              </TouchableOpacity>); })}
+          </View>)} />
     );
   }
-  if (step === "play") {
-    const ok = answered && answers[i] === q[3];
-    return (
-      <ScrollView style={s.c} contentContainerStyle={{ padding: spacing.lg }}>
-        <View style={s.bar}><View style={[s.barFill, { width: `${((i + (answered ? 1 : 0)) / 5) * 100}%` }]} /></View>
-        <Text style={s.muted}>Niveau {level} · Question {i + 1} sur 5</Text>
-        <View style={s.card}><Text style={s.tag}>{q[1]}</Text><Text style={{ fontSize: 46 }}>{q[0]}</Text><Text style={s.qText}>{q[2]}</Text></View>
-        {!answered ? (
-          <View style={{ flexDirection: "row", gap: 12 }}>
-            <TouchableOpacity style={[s.tf, { backgroundColor: "#2FB872" }]} onPress={() => pick(true)}><Text style={s.tfText}>✓ Vrai</Text></TouchableOpacity>
-            <TouchableOpacity style={[s.tf, { backgroundColor: "#FF5470" }]} onPress={() => pick(false)}><Text style={s.tfText}>✗ Faux</Text></TouchableOpacity>
-          </View>
-        ) : (
-          <View>
-            <View style={[s.fb, { backgroundColor: ok ? "#DDF5E8" : "#FFE0E6" }]}>
-              <Text style={[s.fbTitle, { color: ok ? "#1E8A55" : "#C23B3B" }]}>{ok ? "Bravo ! 🎉" : "Pas tout à fait… ça arrive à tout le monde 💛"}</Text>
-              <Text style={s.fbText}>{q[4]}</Text></View>
-            <TouchableOpacity style={s.cta} onPress={next}><Text style={s.ctaText}>{i === 4 ? "Voir mon résultat" : "Question suivante →"}</Text></TouchableOpacity>
-          </View>)}
-      </ScrollView>
-    );
-  }
+  const q = qs[i]; const ok = done && ans[i] === q.right; const score = ans.filter((a, k) => a === qs[k].right).length;
+  const passed = !!end && end.right >= PASS2;
   return (
-    <ScrollView style={s.c} contentContainerStyle={{ padding: spacing.lg, alignItems: "center" }}>
-      <Text style={{ fontSize: 64 }}>{passed ? "🎉" : "💪"}</Text>
-      <Text style={s.endTitle}>{passed ? "Niveau réussi !" : "Presque !"}</Text>
-      <Text style={s.endSub}>{right} bonne(s) réponse(s) sur 5 · +{earned} ⭐</Text>
-      {!passed && <Text style={s.muted}>Il faut {PASS_MARK} bonnes réponses pour passer. Réessaie !</Text>}
-      <TouchableOpacity style={[s.cta, { alignSelf: "stretch", marginTop: 20 }]} onPress={() => { if (passed) setLevel(Math.min(MAX_LEVEL, level + 1)); start(); }}>
-        <Text style={s.ctaText}>{passed ? "Niveau suivant ▶" : "Réessayer"}</Text></TouchableOpacity>
-      <TouchableOpacity style={[s.ghost, { alignSelf: "stretch", marginTop: 10 }]} onPress={() => { if (passed) setLevel(Math.min(MAX_LEVEL, level + 1)); setStep("menu"); }}><Text style={s.ghostText}>Retour au menu</Text></TouchableOpacity>
-    </ScrollView>
+    <View style={s.c}>
+      <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: 40 }}>
+        <View style={{ flexDirection: "row", gap: 5 }}>{qs.map((x, k) => <View key={k} style={[s.dot, k < ans.length && { backgroundColor: ans[k] === x.right ? "rgb(47,184,114)" : "rgb(255,84,112)" }, k === i && !done && { backgroundColor: "rgb(142,92,255)" }]} />)}</View>
+        <View style={s.top}><Text style={s.mut}>Niveau {level} · {score} bonne{score > 1 ? "s" : ""}</Text>{combo >= 2 ? <Pop key={combo}><View style={s.combo}><Text style={s.comboT}>🔥 {combo} d'affilée</Text></View></Pop> : null}</View>
+        {timed ? <View style={s.time}><Animated.View style={{ height: 6, borderRadius: 3, backgroundColor: "#8E5CFF", width: bar.interpolate({ inputRange: [0, 1], outputRange: ["0%", "100%"] }) }} /></View> : null}
+        <Shake n={bad}>
+          <Pop key={i} style={s.card}><View style={s.tag}><Text style={s.tagT}>{q.theme}</Text></View><Text style={{ fontSize: 54 }}>{q.e}</Text><Text style={s.q}>{q.q}</Text></Pop>
+        </Shake>
+        {q.choices.map((c, k) => {
+          const gone = half.includes(k), good = done && k === q.right, wrong = done && ans[i] === k && !good;
+          return (
+            <TouchableOpacity key={i + "-" + k} disabled={done || gone} onPress={() => pick(k)} activeOpacity={0.8} accessibilityRole="button"
+              style={[s.ch, good && { backgroundColor: "#DDF5E8", borderColor: "#2FB872" }, wrong && { backgroundColor: "#FFE0E6", borderColor: "#FF5470" }, (gone || (done && !good && !wrong)) && { opacity: 0.35 }]}>
+              <View style={s.let}><Text style={s.letT}>{good ? "✓" : wrong ? "✗" : LETTER[k]}</Text></View><Text style={s.chT}>{c}</Text>
+            </TouchableOpacity>);
+        })}
+        {!done ? (joker && q.choices.length === 4 ? <TouchableOpacity onPress={useJoker} style={s.joker}><Text style={s.jokerT}>✂️ Joker : enlever deux mauvaises réponses</Text></TouchableOpacity> : null) : (
+          <Pop><View style={[s.fb, { backgroundColor: ok ? "#DDF5E8" : "#FFF1CC" }]}>
+            <Text style={s.fbT}>{ok ? CHEER[(level + i) % CHEER.length] + " 🎉" : ans[i] === -1 ? "Temps écoulé ⏱️" : "Pas tout à fait 💛"}</Text>
+            <Text style={s.fbX}>{ok ? "" : `La bonne réponse : ${q.choices[q.right]}. `}{q.why}</Text></View>
+            <GBtn title={i === PER_LEVEL - 1 ? "Voir mon résultat" : "Suivante →"} onPress={next} /></Pop>)}
+        <TouchableOpacity onPress={() => { clear(); setLevel(null); }}><Text style={[s.mut, { textAlign: "center", marginTop: 18 }]}>‹ Quitter ce niveau</Text></TouchableOpacity>
+      </ScrollView>
+      <EndSheet visible={!!end} win={passed} stars={end ? (end.right === 8 ? 3 : end.right === 7 ? 2 : passed ? 1 : 0) : 0} earned={end?.earned}
+        title={passed ? (end!.right === 8 ? "Parfait !" : "Niveau réussi !") : "Presque !"} text={end ? `${end.right} bonnes réponses sur ${PER_LEVEL}.${passed ? "" : ` Il en faut ${PASS2} : tu y es presque.`}` : ""}
+        main={passed && level < MAX2 ? "Niveau suivant ▶" : "Rejouer"} onMain={() => start(passed ? Math.min(MAX2, level + 1) : level)} second="Tous les niveaux" onSecond={() => { setEnd(null); setLevel(null); }} />
+    </View>
   );
 }
-
 const s = StyleSheet.create({
-  c: { flex: 1, backgroundColor: colors.background },
-  hero: { backgroundColor: "#8E5CFF", borderRadius: 30, padding: 20 },
-  heroLabel: { color: "#EADFFF", fontWeight: "700" }, heroNum: { color: "#fff", fontSize: 46, fontWeight: "800" }, heroSmall: { fontSize: 18, color: "#EADFFF" },
-  chip: { alignSelf: "flex-start", backgroundColor: "#fff", borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6, marginTop: 6 }, chipText: { fontWeight: "800", color: colors.text },
-  heroHint: { color: "#EADFFF", marginTop: 10, fontSize: 12.5 },
-  cta: { backgroundColor: colors.rose, borderRadius: 999, padding: 16, alignItems: "center", marginTop: 14 }, ctaText: { color: "#fff", fontWeight: "800", fontSize: 16 },
-  ghost: { flex: 1, backgroundColor: "#fff", borderRadius: 20, padding: 13, alignItems: "center" }, ghostText: { fontWeight: "800", color: colors.text },
-  h: { fontWeight: "800", fontSize: 15, color: colors.text, marginTop: 18, marginBottom: 8 },
-  jump: { backgroundColor: "#fff", borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9 }, jumpText: { fontWeight: "800", color: colors.text, fontSize: 13 },
-  bar: { height: 8, backgroundColor: "#F1E6EE", borderRadius: 4, overflow: "hidden" }, barFill: { height: 8, backgroundColor: colors.rose },
-  muted: { color: colors.textMuted, marginVertical: 8 },
-  card: { backgroundColor: "#fff", borderRadius: 30, padding: 22, alignItems: "center", marginBottom: 14 },
-  tag: { backgroundColor: "#E7D5FF", color: colors.text, fontWeight: "700", fontSize: 12, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3, overflow: "hidden", marginBottom: 8 },
-  qText: { fontSize: 19, fontWeight: "700", color: colors.text, textAlign: "center", marginTop: 8, lineHeight: 26 },
-  tf: { flex: 1, borderRadius: 24, padding: 20, alignItems: "center" }, tfText: { color: "#fff", fontWeight: "800", fontSize: 18 },
-  fb: { borderRadius: 20, padding: 14, marginBottom: 6 }, fbTitle: { fontWeight: "800", fontSize: 16 }, fbText: { marginTop: 4, color: colors.text, lineHeight: 20 },
-  endTitle: { fontSize: 26, fontWeight: "800", color: colors.text, marginTop: 6 }, endSub: { fontSize: 15, color: colors.textMuted, marginTop: 6 },
+  c: { flex: 1, backgroundColor: "#FFF6F0" },
+  timer: { flexDirection: "row", justifyContent: "space-between", backgroundColor: "#fff", borderRadius: 18, padding: 14, marginTop: 12 }, timerT: { fontFamily: F.s, color: "#3B1D33", fontSize: 13 }, link: { fontFamily: F.b, color: "#FF5470", fontSize: 13 },
+  lv: { flex: 1, backgroundColor: "#fff", borderRadius: 20, paddingVertical: 11, alignItems: "center", borderWidth: 2, borderColor: "transparent" }, lvN: { fontFamily: F.h, fontSize: 18, color: "#3B1D33" },
+  dot: { flex: 1, height: 7, borderRadius: 4, backgroundColor: "#F1E0E8" },
+  top: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", minHeight: 34, marginTop: 6 }, mut: { color: "#6E5C68", fontFamily: F.s, fontSize: 13 },
+  combo: { backgroundColor: "#FFD84D", borderRadius: 999, paddingHorizontal: 11, paddingVertical: 4 }, comboT: { fontFamily: F.b, fontSize: 12, color: "#3B1D33" },
+  time: { height: 6, borderRadius: 3, backgroundColor: "#F1E0E8", overflow: "hidden", marginBottom: 10 },
+  card: { backgroundColor: "#fff", borderRadius: 28, padding: 20, alignItems: "center", marginBottom: 12, minHeight: 180, justifyContent: "center" }, tag: { backgroundColor: "#F3E4FF", borderRadius: 999, paddingHorizontal: 12, paddingVertical: 4, marginBottom: 6 }, tagT: { fontFamily: F.b, fontSize: 11.5, color: "#3B1D33" },
+  q: { fontFamily: F.hb, fontSize: 18.5, lineHeight: 26, color: "#3B1D33", textAlign: "center", marginTop: 8 },
+  ch: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: "#fff", borderRadius: 20, padding: 13, marginBottom: 9, borderWidth: 2, borderColor: "#F6E8EC" }, chT: { flex: 1, fontFamily: F.s, fontSize: 15.5, color: "#3B1D33", lineHeight: 21 },
+  let: { width: 30, height: 30, borderRadius: 15, backgroundColor: "#F3E4FF", alignItems: "center", justifyContent: "center" }, letT: { fontFamily: F.b, color: "#3B1D33" },
+  joker: { alignSelf: "center", padding: 10 }, jokerT: { color: "#8E5CFF", fontFamily: F.b, fontSize: 13 },
+  fb: { borderRadius: 20, padding: 14, marginTop: 4 }, fbT: { fontFamily: F.h, fontSize: 16, color: "#3B1D33" }, fbX: { color: "#3B1D33", marginTop: 4, lineHeight: 20 },
 });

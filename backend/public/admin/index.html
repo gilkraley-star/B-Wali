@@ -66,9 +66,9 @@
     try {
       var res = await Promise.all([
         api("/admin/stats"), api("/admin/queue?status=" + state.filter), api("/admin/users"),
-        api("/admin/courses"), api("/admin/reports"), api("/admin/audit"), api("/admin/reported-users"), api("/admin/cert-templates"), api("/admin/announcements"), api("/admin/forum-categories"), api("/admin/health-centers"), api("/admin/contents"), api("/admin/forum-posts"), api("/admin/article-categories"), api("/admin/dm-reports")
+        api("/admin/courses"), api("/admin/reports"), api("/admin/audit"), api("/admin/reported-users"), api("/admin/cert-templates"), api("/admin/announcements"), api("/admin/forum-categories"), api("/admin/health-centers"), api("/admin/contents"), api("/admin/forum-posts"), api("/admin/article-categories"), api("/admin/dm-reports"), api("/admin/payments")
       ]);
-      state.stats = res[0]; state.queue = res[1]; state.users = res[2]; state.courses = res[3]; state.reports = res[4]; state.audit = res[5]; state.reported = res[6]; state.tpls = res[7]; state.anns = res[8]; state.fcats = res[9]; state.hcs = res[10]; state.contents = res[11]; state.fposts = res[12]; state.acats = res[13]; state.dmreps = res[14];
+      state.stats = res[0]; state.queue = res[1]; state.users = res[2]; state.courses = res[3]; state.reports = res[4]; state.audit = res[5]; state.reported = res[6]; state.tpls = res[7]; state.anns = res[8]; state.fcats = res[9]; state.hcs = res[10]; state.contents = res[11]; state.fposts = res[12]; state.acats = res[13]; state.dmreps = res[14]; state.pays = res[15];
     } catch(e){ if (token) flash(e.message, "err"); return; }
     render();
   }
@@ -90,7 +90,7 @@
     };
   }
 
-  var TABS = [["dash","Tableau de bord"],["queue","À valider"],["users","Comptes pro"],["content","Contenus"],["courses","Formations"],["forum","Entre Nous"],["hc","Centres de santé"],["certs","Attestations"],["ann","Annonces"],["reports","Signalements"],["audit","Journal"]];
+  var TABS = [["dash","Tableau de bord"],["queue","À valider"],["users","Comptes pro"],["content","Contenus"],["courses","Formations"],["pay","Paiements"],["forum","Entre Nous"],["hc","Centres de santé"],["certs","Attestations"],["ann","Annonces"],["reports","Signalements"],["audit","Journal"]];
 
   function render(){
     if (!token) return loginView();
@@ -98,7 +98,7 @@
     var html = '<header><h1><img src="logo.png" alt="" style="height:34px;vertical-align:middle;margin-right:10px">Wali · Administration</h1><button id="out">Se déconnecter</button></header><nav>' +
       TABS.map(function(t){ return '<button data-t="'+t[0]+'" class="'+(state.tab===t[0]?'on':'')+'">'+t[1]+(t[0]==="queue"&&pending?' ('+pending+')':'')+'</button>'; }).join("") + '</nav><main>';
     if (state.msg) html += '<div class="msg '+state.msg.kind+'">'+esc(state.msg.text)+'</div>';
-    html += ({dash:dash, queue:queueView, users:usersView, courses:coursesView, forum:forumView, hc:hcView, content:contentView, certs:certsView, ann:annView, reports:reportsView, audit:auditView}[state.tab])();
+    html += ({dash:dash, queue:queueView, users:usersView, courses:coursesView, pay:payView, forum:forumView, hc:hcView, content:contentView, certs:certsView, ann:annView, reports:reportsView, audit:auditView}[state.tab])();
     html += '</main>';
     app.innerHTML = html;
     document.getElementById("out").onclick = logout;
@@ -122,7 +122,7 @@
   function queueView(){
     var filters = [["A_VALIDER","À valider"],["PUBLIE","Publiés"],["REJETE","Refusés"]];
     var h = '<div class="row" style="margin-bottom:10px">' + filters.map(function(f){ return '<button class="'+(state.filter===f[0]?'p':'s')+'" data-f="'+f[0]+'">'+f[1]+'</button>'; }).join("") + '<span class="grow"></span>' +
-      (state.filter==="A_VALIDER" ? '<button class="s" id="selall">Tout sélectionner</button> <button class="ok" id="bulk">Approuver la sélection</button>' : '') + '</div>';
+      (state.filter==="A_VALIDER" ? '<button class="s" id="selsafe">Sélectionner histoires et revenus</button> <button class="s" id="selall">Tout sélectionner</button> <button class="ok" id="bulk">Approuver la sélection</button>' : '') + '</div>';
     if (!state.queue.length) return h + '<div class="card">Rien dans cette liste.</div>';
     return h + state.queue.map(function(it){
       var key = it.type + ":" + it.id;
@@ -176,7 +176,7 @@
     var list = (state.contents || []).filter(function(x){ return x.type === t; });
     if (t === "articles") h += '<div class="card"><b>➕ Nouvelle fiche santé</b><label>Titre</label><input id="n_title"><label>Rubrique</label><select id="n_cat">'+(state.acats||[]).map(function(c){ return '<option value="'+esc(c.slug)+'">'+esc(c.titleFr)+'</option>'; }).join("")+'</select><label>Texte (40 caractères minimum)</label><textarea id="n_body" rows="5"></textarea>' + srcFields() + '<p><button class="p" id="n_go">Publier la fiche</button></p></div>';
     if (t === "income") h += '<div class="card"><b>➕ Nouvelle idée de revenu</b><label>Titre</label><input id="n_title"><label>Capital minimum (FCFA)</label><input id="n_cap" type="number" value="0"><label>Résumé</label><textarea id="n_sum" rows="2"></textarea><label>Il te faut…</label><textarea id="n_needs" rows="3"></textarea><label>Comment démarrer</label><textarea id="n_steps" rows="3"></textarea><label>Risques</label><textarea id="n_risks" rows="2"></textarea>' + srcFields() + '<p><button class="p" id="n_go">Publier</button></p></div>';
-    if (t === "stories") h += '<div class="card"><b>➕ Nouvelle histoire</b><label>Titre</label><input id="n_title"><label>Résumé</label><textarea id="n_sum" rows="2"></textarea><label>Type</label><select id="n_scat"><option value="CONTE">Conte</option><option value="HEROINE">Héroïne</option><option value="EDUCATION">Éducation</option><option value="ICI">Histoire d’ici</option><option value="AMOUR">Roman (18+)</option></select><label>Autrice / crédit</label><input id="n_credit" value="Wali"><label>Texte (sépare les chapitres par une ligne contenant ---)</label><textarea id="n_body" rows="8"></textarea><p><button class="p" id="n_go">Publier l’histoire</button></p></div>';
+    if (t === "stories") h += '<div class="card"><b>➕ Nouvelle histoire</b><label>Titre</label><input id="n_title"><label>Résumé</label><textarea id="n_sum" rows="2"></textarea><label>Type</label><select id="n_scat"><option value="CONTE">Conte</option><option value="HEROINE">Héroïne</option><option value="EDUCATION">Éducation</option><option value="ICI">Histoire d’ici</option><option value="POLAR">Enquête policière</option><option value="AMOUR">Roman d’amour (18+)</option></select><label>Autrice / crédit</label><input id="n_credit" value="Wali"><label>Texte (sépare les chapitres par une ligne contenant ---)</label><textarea id="n_body" rows="8"></textarea><p><button class="p" id="n_go">Publier l’histoire</button></p></div>';
     if (t === "courses") h += '<p><small>Pour créer ou programmer une formation, utilise l’onglet <b>Formations</b>.</small></p>';
     return h + (list.length ? list.map(function(x){
       var hidden = x.status !== "PUBLIE";
@@ -186,17 +186,21 @@
   function srcFields(){ return '<label>Source (obligatoire pour la santé et les revenus)</label><input id="n_stitle" placeholder="Titre du document, ex. Guide OMS sur…"><div class="row"><input id="n_sorg" placeholder="Organisme (OMS, UNICEF…)"><input id="n_surl" placeholder="https://…"></div>'; }
   function srcVal(){ function g(i){ return document.getElementById(i).value.trim(); } return [{ title: g("n_stitle"), org: g("n_sorg"), url: g("n_surl") }]; }
 
+  var PAYS = [["CF","Centrafrique","🇨🇫"],["ZA","Afrique du Sud","🇿🇦"],["DZ","Algérie","🇩🇿"],["AO","Angola","🇦🇴"],["BW","Botswana","🇧🇼"],["BF","Burkina Faso","🇧🇫"],["BI","Burundi","🇧🇮"],["BJ","Bénin","🇧🇯"],["CM","Cameroun","🇨🇲"],["CV","Cap-Vert","🇨🇻"],["KM","Comores","🇰🇲"],["CG","Congo-Brazzaville","🇨🇬"],["CI","Côte d'Ivoire","🇨🇮"],["DJ","Djibouti","🇩🇯"],["SZ","Eswatini","🇸🇿"],["GA","Gabon","🇬🇦"],["GM","Gambie","🇬🇲"],["GH","Ghana","🇬🇭"],["GN","Guinée","🇬🇳"],["GQ","Guinée équatoriale","🇬🇶"],["GW","Guinée-Bissau","🇬🇼"],["KE","Kenya","🇰🇪"],["LS","Lesotho","🇱🇸"],["LR","Liberia","🇱🇷"],["LY","Libye","🇱🇾"],["MG","Madagascar","🇲🇬"],["MW","Malawi","🇲🇼"],["ML","Mali","🇲🇱"],["MA","Maroc","🇲🇦"],["MU","Maurice","🇲🇺"],["MR","Mauritanie","🇲🇷"],["MZ","Mozambique","🇲🇿"],["NA","Namibie","🇳🇦"],["NE","Niger","🇳🇪"],["NG","Nigeria","🇳🇬"],["UG","Ouganda","🇺🇬"],["CD","RD Congo","🇨🇩"],["RW","Rwanda","🇷🇼"],["ST","Sao Tomé-et-Principe","🇸🇹"],["SC","Seychelles","🇸🇨"],["SL","Sierra Leone","🇸🇱"],["SO","Somalie","🇸🇴"],["SD","Soudan","🇸🇩"],["SS","Soudan du Sud","🇸🇸"],["SN","Sénégal","🇸🇳"],["TZ","Tanzanie","🇹🇿"],["TD","Tchad","🇹🇩"],["TG","Togo","🇹🇬"],["TN","Tunisie","🇹🇳"],["ZM","Zambie","🇿🇲"],["ZW","Zimbabwe","🇿🇼"],["EG","Égypte","🇪🇬"],["ER","Érythrée","🇪🇷"],["ET","Éthiopie","🇪🇹"]];
+  function countryOpts(sel){ sel = sel || state.hcCountry || "CF"; return PAYS.map(function(c){ return '<option value="'+c[0]+'" '+(c[0]===sel?"selected":"")+'>'+c[2]+" "+esc(c[1])+'</option>'; }).join(""); }
   function hcView(){
     var l = state.hcs || [];
     var h = '<p><small>Les centres que voient les filles dans « Centres de santé ». Pour la position : ouvre Google Maps, appuie longuement sur le lieu, copie les deux nombres (ex. 4.37237, 18.57470) et colle-les ci-dessous. Le bouton « Itinéraire » de l’appli ouvre alors la carte sur ce point.</small></p>' +
       '<div class="card"><b>➕ Ajouter un centre</b>' +
-      '<label>Nom</label><input id="h_name" placeholder="Hôpital de l’Amitié">' +
+      '<label>Pays</label><select id="h_country">'+countryOpts()+'</select><label>Nom</label><input id="h_name" placeholder="Hôpital de l’Amitié">' +
       '<label>Type (facultatif)</label><input id="h_kind" placeholder="Hôpital public · gynécologie">' +
       '<div class="row"><div class="grow"><label>Ville</label><input id="h_city" value="Bangui"></div><div class="grow"><label>Quartier (facultatif)</label><input id="h_dist"></div></div>' +
       '<label>Position (latitude, longitude)</label><input id="h_pos" placeholder="4.37237, 18.57470">' +
       '<label>Téléphone (facultatif, vérifié)</label><input id="h_tel" placeholder="+236 …">' +
       '<p><button class="p" id="h_go">Ajouter le centre</button></p></div>';
-    l.forEach(function(c){
+    var hc = state.hcCountry || "CF";
+    h += '<label>Voir les centres de</label><select id="h_filter">'+countryOpts(hc)+'</select>';
+    l.filter(function(c){ return c.country === hc; }).forEach(function(c){
       h += '<div class="card"><div class="row"><div class="grow"><b>'+esc(c.name)+'</b> '+(c.active?'':'<span class="tag">masqué</span>')+'<br><small>'+esc(c.kind||'')+' · '+esc(c.city||'')+(c.district?' ('+esc(c.district)+')':'')+'<br>'+(c.lat!=null?'📍 '+c.lat+', '+c.lng:'<span style="color:#C23B3B">⚠️ pas de position : l’itinéraire cherchera par le nom</span>')+(c.phone?' · 📞 '+esc(c.phone):'')+'</small></div>' +
         '<button class="s" data-hcedit="'+c.id+'">Modifier</button><button class="s" data-hcact="'+c.id+'" data-v="'+(!c.active)+'">'+(c.active?'Masquer':'Afficher')+'</button><button class="bad" data-hcdel="'+c.id+'">Supprimer</button></div></div>';
     });
@@ -241,6 +245,13 @@
       }).join("") || '<div class="card">Aucune formation.</div>');
   }
 
+  function payView(){
+    var ST = {A_VERIFIER:["à vérifier",""],A_PAYER:["pas encore payé",""],REFUSE:["refusé","red"],PAYE:["payé","green"]}, l = state.pays || [];
+    var total = l.filter(function(x){ return x.status==="PAYE"; }).reduce(function(n,x){ return n+(x.amount||0); },0);
+    return '<p><small>Les formations payantes. Regarde le SMS reçu sur ton compte Mobile Money : même montant et même numéro de transaction ? Alors <b>Confirmer</b> ouvre l’accès. Le prix se règle dans l’onglet <b>Formations</b>.</small></p><div class="card"><b>Total confirmé : '+total.toLocaleString("fr-FR")+' F CFA</b></div>' +
+      (l.map(function(x){ var s = ST[x.status]||[x.status,""]; return '<div class="card"><div class="row"><div class="grow"><b>'+esc(x.name||"—")+'</b> <span class="tag '+s[1]+'">'+s[0]+'</span><br><small>'+esc(x.course)+' · '+(x.amount||0).toLocaleString("fr-FR")+' F CFA'+(x.ref?'<br>Transaction : <b>'+esc(x.ref)+'</b> · envoyé par '+esc(x.phone||""):'')+(x.note?'<br>Motif : '+esc(x.note):'')+'</small></div>'+
+        (x.status!=="PAYE"?'<button class="ok" data-payok="'+x.id+'">Confirmer</button>':'')+(x.status==="A_VERIFIER"||x.status==="PAYE"?'<button class="bad" data-payno="'+x.id+'">Refuser</button>':'')+'</div></div>'; }).join("") || '<div class="card">Aucune inscription payante pour le moment.</div>');
+  }
   function qBlock(q, i){
     q = q || { q: "", options: ["","","",""], correct: 0 };
     var o = q.options.slice(); while (o.length < 4) o.push("");
@@ -254,6 +265,7 @@
       '<div class="row"><label><input type="checkbox" data-ccert="'+c.id+'" style="width:auto" '+(c.certified?'checked':'')+'> 🎓 Avec attestation</label>' +
       '<label><input type="checkbox" data-test="'+c.id+'" style="width:auto" '+(c.hasTest?'checked':'')+(c.certified?'':' disabled')+'> 📝 Avec test à la fin</label>' +
       '<button class="s" data-saveopt="'+c.id+'">Enregistrer ces options</button></div>' +
+      '<p style="margin-top:14px"><b>Prix</b> <small>(0 = gratuite ; celles déjà inscrites gratuitement gardent leur accès)</small></p><div class="row"><input type="number" min="0" step="500" data-price="'+c.id+'" value="'+(c.priceFcfa||0)+'" style="max-width:130px"><span>F CFA</span><input class="grow" data-payinfo="'+c.id+'" value="'+esc(c.payInfo||"")+'" placeholder="Où payer : Orange Money 72 00 00 00, au nom de…"><button class="s" data-saveprice="'+c.id+'">Enregistrer le prix</button></div>' +
       '<p><b>Vidéos</b> <small>(MP4 ou MOV, 800 Mo maximum chacune ; les filles les voient dans l’ordre)</small></p>' +
       ((c.videos||[]).map(function(v,i){ return '<div class="row"><span class="grow">'+(i+1)+'. '+esc(v.title)+'</span><button class="bad" data-vdel="'+c.id+'" data-vid="'+v.id+'">Supprimer</button></div>'; }).join("") || '<small>Aucune vidéo pour l’instant.</small>') +
       '<div class="row" style="margin-top:8px"><input class="grow" data-vtitle="'+c.id+'" placeholder="Titre de la vidéo (ex. Leçon 1 : comprendre son cycle)"><input type="file" accept="video/mp4,video/quicktime" data-vfile="'+c.id+'"><button class="p" data-vsend="'+c.id+'">Envoyer la vidéo</button></div><div data-vprog="'+c.id+'"></div>' +
@@ -302,7 +314,7 @@
       '<div class="row" style="margin-top:8px"><input id="a_btn" placeholder="Texte du bouton (ex. Je m’inscris)" class="grow" maxlength="30" value="'+esc(annF("a_btn",""))+'"><input id="a_link" placeholder="Lien https://… (facultatif)" class="grow" value="'+esc(annF("a_link",""))+'"></div>' +
       '<div class="row" style="margin-top:8px"><select id="a_color">'+Object.keys(COLS).map(function(k){return '<option value="'+k+'"'+annSel("a_color",k)+'>'+COLS[k]+'</option>';}).join("")+'</select>' +
       '<select id="a_target">'+TARGETS.map(function(t){return '<option value="'+t[0]+'"'+annSel("a_target",t[0])+'>Au clic : '+t[1]+'</option>';}).join("")+'</select>' +
-      '<select id="a_country"><option value="">Tous les pays</option><option value="CF">Centrafrique seulement</option><option value="CM">Cameroun seulement</option><option value="TD">Tchad seulement</option><option value="CD">RD Congo seulement</option><option value="CG">Congo-Brazzaville seulement</option></select><small>Fin :</small><input type="date" id="a_end" style="max-width:160px" value="'+esc(annF("a_end",""))+'"><button id="a_go">Publier</button></div></div>';
+      '<select id="a_country"><option value="">Tous les pays</option>'+PAYS.map(function(c){ return '<option value="'+c[0]+'">'+c[2]+' '+esc(c[1])+' seulement</option>'; }).join('')+'</select><small>Fin :</small><input type="date" id="a_end" style="max-width:160px" value="'+esc(annF("a_end",""))+'"><button id="a_go">Publier</button></div></div>';
     (state.anns || []).forEach(function(a){
       h += '<div class="card"><div class="row">'+(a.imageUrl?'<img src="'+esc(a.imageUrl)+'" style="width:110px;border-radius:10px;margin-right:10px">':'')+'<div class="grow"><b>'+esc(a.emoji)+' '+esc(a.title)+'</b><br><small>'+esc(a.body||"")+' · '+esc(COLS[a.color]||a.color)+(a.target?' · ouvre '+esc(a.target):'')+' · '+(a.country?esc(a.country)+' seulement':'tous pays')+(a.endsAt?' · jusqu\'au '+new Date(a.endsAt).toLocaleDateString("fr-FR"):'')+' · '+(a.active?'🟢 visible':'⚪ cachée')+'</small></div>' +
         '<button class="s" data-annact="'+a.id+'" data-v="'+(!a.active)+'">'+(a.active?'Cacher':'Montrer')+'</button><button class="bad" data-anndel="'+a.id+'">Supprimer</button></div></div>';
@@ -364,6 +376,7 @@
     $$("[data-dmclose]").forEach(function(b){ b.onclick = act(async function(){ await api("/admin/dm-reports/"+b.dataset.dmclose+"/close", {method:"POST", body:{}}); flash("Signalement traité."); await load(); }); });
     $$("[data-lift]").forEach(function(b){ b.onclick = act(async function(){ if (!confirm("Lever la suspension de cette personne ?")) return; await api("/admin/users/"+b.dataset.lift+"/lift-suspension", {method:"POST", body:{}}); flash("Suspension levée."); await load(); }); });
     var selall = document.getElementById("selall");
+    var selsafe = document.getElementById("selsafe"); if (selsafe) selsafe.onclick = function(){ state.queue.forEach(function(it){ if (it.type === "stories" || it.type === "income") state.selected[it.type + ":" + it.id] = true; }); render(); };
     if (selall) selall.onclick = function(){ state.queue.forEach(function(it){ state.selected[it.type + ":" + it.id] = true; }); render(); };
     var bulk = document.getElementById("bulk");
     if (bulk) bulk.onclick = act(async function(){
@@ -479,10 +492,11 @@
       else if (t === "stories") { var parts = v("n_body").split(/\n\s*---+\s*\n/).map(function(x){ return x.trim(); }).filter(Boolean); await api("/admin/stories", { method:"POST", body:{ title: v("n_title"), summary: v("n_sum"), category: v("n_scat"), credit: v("n_credit"), chapters: parts.map(function(x,i){ return { title: "Chapitre "+(i+1), body: x }; }), publish: true } }); }
       await load(); flash("Ajouté et visible dans l’appli.");
     });
+    var hf = document.getElementById("h_filter"); if (hf) hf.onchange = function(){ state.hcCountry = hf.value; render(); };
     var hg = document.getElementById("h_go");
     if (hg) hg.onclick = act(async function(){
       var pos = parsePos(v("h_pos")); if (v("h_pos") && !pos) return flash("Position invalide : écris par ex. 4.37237, 18.57470.", "err");
-      await api("/admin/health-centers", { method:"POST", body:{ name: v("h_name"), kind: v("h_kind") || undefined, city: v("h_city") || undefined, district: v("h_dist") || undefined, phone: v("h_tel") || undefined, lat: pos ? pos.lat : undefined, lng: pos ? pos.lng : undefined } });
+      await api("/admin/health-centers", { method:"POST", body:{ country: v("h_country"), name: v("h_name"), kind: v("h_kind") || undefined, city: v("h_city") || undefined, district: v("h_dist") || undefined, phone: v("h_tel") || undefined, lat: pos ? pos.lat : undefined, lng: pos ? pos.lng : undefined } });
       await load(); flash("Centre ajouté : il apparaît dans l’appli.");
     });
     $$("[data-hcact]").forEach(function(b){ b.onclick = act(async function(){ await api("/admin/health-centers/"+b.dataset.hcact, { method:"PATCH", body:{ active: b.dataset.v === "true" } }); await load(); }); });
@@ -501,6 +515,9 @@
     $$("[data-fren]").forEach(function(b){ b.onclick = act(async function(){ var n = prompt("Nouveau nom :"); if (!n) return; await api("/admin/forum-categories/"+b.dataset.fren, { method:"PATCH", body:{ titleFr: n } }); await load(); flash("Renommé."); }); });
     $$("[data-frdel]").forEach(function(b){ b.onclick = act(async function(){ if (!confirm("Supprimer ce thème ?")) return; await api("/admin/forum-categories/"+b.dataset.frdel, { method:"DELETE" }); await load(); flash("Supprimé."); }); });
     $$("[data-ccert]").forEach(function(b){ b.onchange = function(){ var t = document.querySelector('[data-test="'+b.dataset.ccert+'"]'); if (t){ t.disabled = !b.checked; if(!b.checked) t.checked = false; } }; });
+    $$("[data-saveprice]").forEach(function(b){ b.onclick = act(async function(){ var id=b.dataset.saveprice, n=parseInt(document.querySelector('[data-price="'+id+'"]').value,10)||0; await api("/admin/courses/"+id+"/content",{method:"PATCH",body:{priceFcfa:n,payInfo:document.querySelector('[data-payinfo="'+id+'"]').value||null}}); await load(); flash(n?"Formation payante : "+n.toLocaleString("fr-FR")+" F CFA.":"Formation gratuite."); }); });
+    $$("[data-payok]").forEach(function(b){ b.onclick = act(async function(){ if(!confirm("As-tu bien reçu cet argent ?")) return; await api("/admin/payments/"+b.dataset.payok,{method:"POST",body:{ok:true}}); await load(); flash("Paiement confirmé : l’accès est ouvert."); }); });
+    $$("[data-payno]").forEach(function(b){ b.onclick = act(async function(){ var n=prompt("Motif, visible par l’apprenante :","Paiement non retrouvé : vérifie le numéro de transaction."); if(n===null) return; await api("/admin/payments/"+b.dataset.payno,{method:"POST",body:{ok:false,note:n}}); await load(); flash("Paiement refusé."); }); });
     $$("[data-saveopt]").forEach(function(b){ b.onclick = act(async function(){ var id=b.dataset.saveopt; await api("/admin/courses/"+id+"/content",{method:"PATCH",body:{certified:document.querySelector('[data-ccert="'+id+'"]').checked,hasTest:document.querySelector('[data-test="'+id+'"]').checked}}); await load(); flash("Options enregistrées."); }); });
     $$("[data-vsend]").forEach(function(b){ b.onclick = function(){
       var id=b.dataset.vsend, f=document.querySelector('[data-vfile="'+id+'"]').files[0], t=document.querySelector('[data-vtitle="'+id+'"]').value.trim(), box=document.querySelector('[data-vprog="'+id+'"]');

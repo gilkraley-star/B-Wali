@@ -1,194 +1,142 @@
-import React, { useEffect, useRef, useState } from "react";
-import { play as snd } from "../../games/sounds";
-import { Animated, Easing, Dimensions, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Alert, AppState, ScrollView, Share, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { colors, spacing } from "../../theme/colors";
-import { COLORS, Color, HEX, LIGHT, Positions, SAFE, TRACK, applyMove, botChoose, coord, emptyPositions, movable } from "../../games/ludo";
-import { submitBotGame } from "../../games/gamesStore";
+import { ApiError, apiRequest } from "../../api/client";
+import { useRealtime } from "../../realtime/realtime";
+import { Ludo, botPick, doMove, doRoll, newLudo } from "../../games/ludoCore";
+import LudoTable from "../../games/LudoTable";
+import { played, submitBotGame } from "../../games/gamesStore";
+import { play as snd } from "../../games/sounds";
+import { Choice, EndSheet, F, GBtn, Hero, useTimers } from "../../games/kit";
 
-const STYLES = [["♟️", "Classique"], ["👧", "Fille"], ["👑", "Couronne"], ["🌸", "Fleur"]];
-const NAMES: Record<Color, string> = { Y: "Toi", G: "Grâce_B", R: "Nadia_22", B: "Fleur_de_lune" };
-const PIPS: Record<number, number[]> = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
-// Dé réel : faces à points, il roule et rebondit pendant le lancer.
-function Die({ value, rolling, size = 70 }: { value: number; rolling: boolean; size?: number }) {
-  const rot = useRef(new Animated.Value(0)).current;
-  const hop = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    if (rolling) {
-      rot.setValue(0); hop.setValue(0);
-      Animated.parallel([
-        Animated.timing(rot, { toValue: 1, duration: 800, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-        Animated.sequence([Animated.timing(hop, { toValue: 1, duration: 260, useNativeDriver: true }), Animated.timing(hop, { toValue: 0.4, duration: 220, useNativeDriver: true }), Animated.timing(hop, { toValue: 0, duration: 320, useNativeDriver: true })]),
-      ]).start();
-    }
-  }, [rolling]);
-  const pips = PIPS[value] || [];
-  return (
-    <Animated.View style={{ width: size, height: size, borderRadius: size * 0.22, backgroundColor: "#fff", padding: size * 0.12, flexDirection: "row", flexWrap: "wrap", elevation: 6, shadowColor: "#000", shadowOpacity: 0.3, shadowRadius: 6, shadowOffset: { width: 0, height: 4 },
-      transform: [{ rotate: rot.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "720deg"] }) }, { translateY: hop.interpolate({ inputRange: [0, 1], outputRange: [0, -26] }) }, { scale: hop.interpolate({ inputRange: [0, 1], outputRange: [1, 1.18] }) }] }}>
-      {value === 0 ? <Text style={{ flex: 1, textAlign: "center", fontSize: size * 0.5, alignSelf: "center" }}>🎲</Text> : Array.from({ length: 9 }).map((_, i) => (
-        <View key={i} style={{ width: "33.33%", height: "33.33%", alignItems: "center", justifyContent: "center" }}>{pips.includes(i) ? <View style={{ width: size * 0.17, height: size * 0.17, borderRadius: size, backgroundColor: value === 6 || value === 1 ? "#E5252A" : "#2B1730" }} /> : null}</View>))}
-    </Animated.View>
-  );
-}
-const REACTS = ["😀", "👏", "😢", "😡", "🔥"];
+const SAVE = "wali.ludo.local";
+const SAYS = ["😀", "👏", "😢", "😡", "🔥", "😂", "Bien joué !", "Bonne chance !", "Oh non !", "Dépêche-toi !", "Merci !", "On rejoue ?"]; // même liste que le serveur
+interface Room { code: string; pub: boolean; size: number; fast: boolean; v: number; me: number; host: boolean; players: { name: string; away: boolean }[]; g: Ludo | null; left: number; startIn: number; say: { s: number; m: number; at: number } | null; stars: number | null }
+interface Local { g: Ludo; mode: "bot" | "amies"; level: number; paid?: boolean }
 
 export default function LudoScreen({ navigation }: any) {
-  const [players, setPlayers] = useState<2 | 4 | null>(null);
-  const [style, setStyle] = useState(1);
-  const [seats, setSeats] = useState<Color[]>(["Y", "B", "R", "G"]);
-  const [pos, setPos] = useState<Positions>(emptyPositions());
-  const [turn, setTurn] = useState(0);
-  const [dice, setDice] = useState(0);
-  const [phase, setPhase] = useState<"roll" | "rolling" | "pick" | "bot" | "none" | "moving">("roll");
-  const [winner, setWinner] = useState<Color | null>(null);
-  const [bubble, setBubble] = useState<string | null>(null);
-  const [cool, setCool] = useState(false);
-  const [stars, setStars] = useState(0);
-  const [step, setStep] = useState<{ col: Color; i: number; p: number } | null>(null);
-  const timers = useRef<any[]>([]);
-  const S = useRef({ pos, turn, dice, seats });
-  S.current = { pos, turn, dice, seats };
-  const after = (ms: number, fn: () => void) => { timers.current.push(setTimeout(fn, ms)); };
-  useEffect(() => { navigation.setOptions({ title: "Ludo 🎲" }); AsyncStorage.getItem("bwStyle").then((v) => v && setStyle(parseInt(v) || 1)); return () => timers.current.forEach(clearTimeout); }, []);
+  const [size, setSize] = useState(2); const [fast, setFast] = useState(1); const [level, setLevel] = useState(2);
+  const [local, setLocal] = useState<Local | null>(null); const [saved, setSaved] = useState<Local | null>(null);
+  const [room, setRoom] = useState<Room | null>(null); const [resume, setResume] = useState<Room | null>(null);
+  const [code, setCode] = useState(""); const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    navigation.setOptions({ title: "Ludo 🎲" });
+    AsyncStorage.getItem(SAVE).then((v) => { if (v) { const l = JSON.parse(v); if (l?.g?.phase !== "over") setSaved(l); } }).catch(() => {});
+    apiRequest<{ room: Room | null }>("/ludo/mine", { silent: true }).then((r) => setResume(r.room)).catch(() => {});
+  }, []);
+  const online = async (path: string, body: any) => {
+    if (busy) return; setBusy(true);
+    try { setRoom(await apiRequest<Room>("/ludo/" + path, { method: "POST", body, silent: true })); }
+    catch (e) { const st = e instanceof ApiError ? e.status : 0; Alert.alert(st === 0 ? "Pas de connexion" : "Impossible", st === 0 ? "Le jeu en ligne a besoin d'internet. Tu peux jouer contre le robot en attendant." : st === 404 && path !== "join" ? "Le jeu en ligne arrive bientôt : le serveur n'est pas encore à jour." : (e as ApiError).message); }
+    setBusy(false);
+  };
+  const begin = (mode: "bot" | "amies") => { const names = Array.from({ length: size }, (_, i) => mode === "bot" ? (i ? { name: size > 2 ? "Robot " + i : "Le robot", kind: "bot" as const } : { name: "Toi", kind: "human" as const }) : { name: "Joueuse " + (i + 1), kind: "human" as const }); setLocal({ g: newLudo(names, !!fast), mode, level }); };
 
-  function begin(n: 2 | 4) {
-    timers.current.forEach(clearTimeout);
-    setSeats(n === 2 ? ["Y", "R"] : ["Y", "B", "R", "G"]);
-    setPos(emptyPositions()); setTurn(0); setDice(0); setPhase("roll"); setWinner(null); setStars(0); setPlayers(n);
-  }
-  function roll() {
-    if (phase !== "roll" || winner) return;
-    setPhase("rolling"); snd("dice");
-    let n = 0;
-    const finalD = 1 + Math.floor(Math.random() * 6);
-    const iv = setInterval(() => {
-      n++; setDice(1 + Math.floor(Math.random() * 6));
-      if (n >= 9) { clearInterval(iv); afterRoll(finalD); }
-    }, 90);
-    timers.current.push(iv as any);
-  }
-  function afterRoll(d: number) {
-    const { pos: p, turn: t, seats: se } = S.current;
-    const color = se[t];
-    const mv = movable(p, color, d);
-    setDice(d);
-    setPhase(mv.length ? (t === 0 ? "pick" : "bot") : "none");
-    if (!mv.length) { after(900, () => next(false, t)); return; }
-    if (t !== 0) after(750, () => move(botChoose(p, color, d, mv), d, t));
-  }
-  function move(i: number, d: number, t: number) {
-    const { pos: p, seats: se } = S.current;
-    const color = se[t];
-    const r = applyMove(p, color, i, d);
-    const from = p[color][i];
-    setPhase("moving");
-    // Le pion avance case par case ; sortir de la base = une seule case.
-    const path: number[] = from === -1 ? [0] : Array.from({ length: d }, (_, k) => from + 1 + k);
-    path.forEach((q, k) => after(k * 190, () => { setStep({ col: color, i, p: q }); snd("move"); }));
-    const total = path.length * 190;
-    after(total + 60, () => {
-      setStep(null); setPos(r.pos); if (r.captured) snd("capture");
-      if (r.won) {
-        after(450, () => { setWinner(color); snd(color === "Y" ? "win" : "lose"); submitBotGame("ludo", color === "Y" ? "win" : "loss").then(setStars); });
-        return;
-      }
-      after(450, () => next(d === 6 || r.captured, t));
-    });
-  }
-  function next(extra: boolean, t: number) {
-    const n = extra ? t : (t + 1) % S.current.seats.length;
-    setTurn(n); setPhase("roll");
-    if (n !== 0) after(800, () => roll());
-  }
-  function react(e: string) { if (cool) return; setBubble(e); setCool(true); after(1800, () => setBubble(null)); after(3000, () => setCool(false)); }
-
-  if (players === null) {
-    return (
-      <ScrollView style={s.c} contentContainerStyle={{ padding: spacing.lg }}>
-        <Text style={s.h}>Combien de joueuses ?</Text>
-        <TouchableOpacity style={s.cta} onPress={() => begin(2)}><Text style={s.ctaText}>2 joueuses (toi + le téléphone)</Text></TouchableOpacity>
-        <TouchableOpacity style={s.cta} onPress={() => begin(4)}><Text style={s.ctaText}>4 joueuses (toi + 3 téléphones)</Text></TouchableOpacity>
-        <Text style={s.h2}>Choisis tes pions</Text>
-        <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-          {STYLES.map((x, k) => (
-            <TouchableOpacity key={k} style={[s.style, style === k && { backgroundColor: colors.prune }]} onPress={() => { setStyle(k); AsyncStorage.setItem("bwStyle", String(k)); }}>
-              <Text style={{ fontSize: 22 }}>{x[0]}</Text><Text style={[s.styleT, style === k && { color: "#fff" }]}>{x[1]}</Text></TouchableOpacity>))}
-        </View>
-        <Text style={s.note}>📴 Sans internet. Le jeu en ligne avec d'autres filles arrivera plus tard.</Text>
-      </ScrollView>
-    );
-  }
-  const size = Math.floor((Dimensions.get("window").width - 32) / 15);
-  const color = seats[turn];
-  const myTurn = turn === 0;
-  const mvSet = new Set<number>();
-  if (phase === "pick" && myTurn) movable(pos, "Y", dice).forEach((i) => mvSet.add(i));
-  const counts: Record<string, number> = {};
-  const cells: React.ReactNode[] = [];
-  const safeCells = new Set(SAFE.map((k) => TRACK[k].join(",")));
-  for (let r = 0; r < 15; r++) for (let c = 0; c < 15; c++) {
-    let bg = "#fff";
-    const corner = r < 6 && c < 6 ? "R" : r < 6 && c > 8 ? "G" : r > 8 && c > 8 ? "Y" : r > 8 && c < 6 ? "B" : "";
-    if (corner) { const rr = r % 9, cc = c % 9; const inner = rr >= 1 && rr <= 4 && cc >= 1 && cc <= 4; bg = inner ? "#fff" : HEX[corner as Color]; if (inner && rr >= 2 && rr <= 3 && cc >= 2 && cc <= 3) bg = LIGHT[corner as Color]; }
-    else if (r >= 6 && r <= 8 && c >= 6 && c <= 8) bg = "#E9DDF6";
-    else {
-      if (r === 7 && c >= 1 && c <= 5) bg = LIGHT.R; if (c === 7 && r >= 1 && r <= 5) bg = LIGHT.G; if (r === 7 && c >= 9 && c <= 13) bg = LIGHT.Y; if (c === 7 && r >= 9 && r <= 13) bg = LIGHT.B;
-      if (r === 6 && c === 1) bg = HEX.R; if (r === 1 && c === 8) bg = HEX.G; if (r === 8 && c === 13) bg = HEX.Y; if (r === 13 && c === 6) bg = HEX.B;
-    }
-    cells.push(<View key={r + "-" + c} style={{ position: "absolute", left: c * size, top: r * size, width: size, height: size, backgroundColor: bg, borderWidth: 0.5, borderColor: "rgba(59,29,51,0.22)", alignItems: "center", justifyContent: "center" }}>{safeCells.has(r + "," + c) && !corner ? <Text style={{ fontSize: size * 0.5, color: "#999" }}>★</Text> : null}</View>);
-  }
-  const pawns: React.ReactNode[] = [];
-  seats.forEach((col) => pos[col].forEach((p, i) => {
-    const shown = step && step.col === col && step.i === i ? step.p : p;
-    const hopping = shown !== p || (step && step.col === col && step.i === i);
-    const [rr, cc] = coord(col, shown, i); const key = rr + "," + cc; counts[key] = (counts[key] || 0) + 1;
-    const can = col === "Y" && mvSet.has(i);
-    const off = (counts[key] - 1) * 3;
-    pawns.push(
-      <TouchableOpacity key={col + i} disabled={!can} onPress={() => move(i, dice, 0)} activeOpacity={0.8}
-        style={{ position: "absolute", left: cc * size + off, top: rr * size + off, width: size, height: size, alignItems: "center", justifyContent: "center", zIndex: hopping ? 20 : can ? 9 : 5 }}>
-        <View style={{ width: size * 0.82, height: size * 0.82, borderRadius: size, transform: [{ scale: hopping ? 1.28 : 1 }], elevation: hopping ? 8 : 0, backgroundColor: HEX[col], borderWidth: can ? 3 : 1.5, borderColor: can ? "#fff" : "rgba(0,0,0,0.35)", alignItems: "center", justifyContent: "center" }}>
-          <Text style={{ fontSize: size * 0.5 }}>{STYLES[style][0]}</Text></View>
-      </TouchableOpacity>);
-  }));
-  const canRoll = phase === "roll" && myTurn && !winner;
+  if (room) return <Online first={room} onQuit={() => { setRoom(null); setResume(null); }} again={(r) => online(r.pub ? "quick" : "create", { size: r.size, fast: r.fast })} />;
+  if (local) return <LocalGame first={local} onQuit={() => { setLocal(null); AsyncStorage.getItem(SAVE).then((v) => setSaved(v ? JSON.parse(v) : null)); }} again={() => begin(local.mode)} />;
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: "#7B4DF0" }} contentContainerStyle={{ padding: 16, alignItems: "center" }}>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignSelf: "stretch", marginBottom: 8 }}>
-        {seats.map((col) => (<View key={col} style={[s.seat, { backgroundColor: HEX[col], opacity: seats[turn] === col ? 1 : 0.7 }]}><Text style={s.seatT}>{NAMES[col]} · {pos[col].filter((x) => x === 56).length}/4</Text></View>))}
+    <ScrollView style={s.c} contentContainerStyle={{ padding: 18, paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
+      <Hero e="🎲" colors={["#8E5CFF", "#FF5470"]} title="Ludo" text="Contre le robot, avec tes amies à côté de toi, ou en ligne." />
+      {resume ? <GBtn kind="green" title="↩ Reprendre ma partie en ligne" onPress={() => { setRoom(resume); apiRequest(`/ludo/${resume.code}/back`, { method: "POST", silent: true }).catch(() => {}); }} /> : null}
+      {saved ? <GBtn kind="soft" title="↩ Reprendre ma partie sur ce téléphone" onPress={() => { setLocal(saved); setSaved(null); }} /> : null}
+      <Text style={s.h}>Combien de joueuses ?</Text><Choice value={size} onChange={setSize} items={[[2, "2"], [3, "3"], [4, "4"]]} />
+      <Text style={s.h}>Durée</Text><Choice value={fast} onChange={setFast} items={[[1, "⚡ Rapide"], [0, "🐢 Classique"]]} />
+      <Text style={s.mut}>{fast ? "2 pions chacune, dont un déjà sorti." : "4 pions chacune : la vraie longue partie."}</Text>
+
+      <View style={s.card}>
+        <Text style={s.t}>🌍 En ligne</Text>
+        <GBtn title={busy ? "Un instant…" : "Trouver des joueuses"} disabled={busy} onPress={() => online("quick", { size, fast: !!fast })} />
+        <GBtn kind="soft" style={{ marginTop: 8 }} title="Créer une partie avec mes amies" disabled={busy} onPress={() => online("create", { size, fast: !!fast })} />
+        <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
+          <TextInput value={code} onChangeText={(v) => setCode(v.replace(/[^a-z]/gi, "").toUpperCase().slice(0, 4))} placeholder="CODE" placeholderTextColor="#BBA6B2" autoCapitalize="characters" autoCorrect={false} style={s.code} accessibilityLabel="Code de la partie" />
+          <GBtn style={{ flex: 1, marginTop: 0 }} title="Rejoindre" disabled={busy || code.length !== 4} onPress={() => online("join", { code })} />
+        </View>
       </View>
-      <View style={{ width: size * 15, height: size * 15, borderRadius: 14, overflow: "hidden", backgroundColor: "#fff" }}>{cells}{pawns}</View>
-      <Text style={s.hint}>{winner ? "Terminé" : myTurn ? (phase === "pick" ? "Touche un pion qui brille ✨" : phase === "roll" ? "À toi !" : "…") : "Tour de " + NAMES[color]}</Text>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
-        <TouchableOpacity activeOpacity={0.8} disabled={!canRoll} onPress={roll}><Die value={dice} rolling={phase === "rolling"} /></TouchableOpacity>
-        <TouchableOpacity style={[s.roll, !canRoll && { backgroundColor: "#C9B9C2" }]} disabled={!canRoll} onPress={roll}>
-          <Text style={s.rollT}>{winner ? "" : phase === "rolling" ? "…" : canRoll ? "Lance !" : phase === "pick" && myTurn ? "Bouge un pion 👆" : "Elle joue…"}</Text></TouchableOpacity>
+      <View style={s.card}>
+        <Text style={s.t}>📴 Sans internet</Text>
+        <Text style={s.mut}>Force du robot</Text><Choice value={level} onChange={setLevel} items={[[1, "Facile"], [2, "Moyen"], [3, "Fort"]]} />
+        <GBtn title="🤖 Contre le robot" onPress={() => begin("bot")} />
+        <GBtn kind="soft" style={{ marginTop: 8 }} title="👭 À plusieurs sur ce téléphone" onPress={() => begin("amies")} />
       </View>
-      <View style={{ flexDirection: "row", gap: 8, marginTop: 12, alignItems: "center" }}>
-        {bubble ? <Text style={{ fontSize: 30 }}>{bubble}</Text> : REACTS.map((e) => (<TouchableOpacity key={e} onPress={() => react(e)} style={{ opacity: cool ? 0.45 : 1 }}><Text style={{ fontSize: 26 }}>{e}</Text></TouchableOpacity>))}
-      </View>
-      {winner && (
-        <View style={s.over}>
-          <Text style={{ fontSize: 48 }}>{winner === "Y" ? "🏆" : "🎉"}</Text>
-          <Text style={s.overT}>{winner === "Y" ? "Bravo, tu as gagné !" : "Bravo " + NAMES[winner] + " !"}</Text>
-          <Text style={s.note}>+{stars} ⭐ pour le classement</Text>
-          <TouchableOpacity style={[s.cta, { alignSelf: "stretch" }]} onPress={() => begin(players)}><Text style={s.ctaText}>Rejouer</Text></TouchableOpacity>
-          <TouchableOpacity onPress={() => setPlayers(null)}><Text style={s.note}>Changer de mode</Text></TouchableOpacity>
-        </View>)}
+      <Text style={s.mut}>Règles : il faut un 6 pour sortir un pion (3 essais). Un 6, un pion mangé ou un pion arrivé fait rejouer. Sur une étoile ★, ton pion est à l'abri.</Text>
     </ScrollView>
   );
 }
 
+function LocalGame({ first, onQuit, again }: { first: Local; onQuit: () => void; again: () => void }) {
+  const [L, setL] = useState(first); const [earned, setEarned] = useState(0); const [over, setOver] = useState(false); const [key, setKey] = useState(0);
+  const { after, clear } = useTimers(); const g = L.g, ref = useRef(L); ref.current = L;
+  useEffect(() => { AsyncStorage.setItem(SAVE, g.phase === "over" ? "null" : JSON.stringify(L)).catch(() => {}); }, [g.n]);
+  const act = (f: (g: Ludo) => Ludo) => setL((x) => ({ ...x, g: f(x.g) }));
+  const onIdle = () => {
+    const { g, mode, level } = ref.current;
+    if (g.phase === "over") { const win = mode === "amies" || g.winner === 0; snd(win ? "win" : "lose"); setOver(true); if (mode === "bot") submitBotGame("ludo", win ? "win" : "loss").then(setEarned); else played("board"); return; }
+    if (g.seats[g.turn].kind === "bot") after(g.phase === "roll" ? 450 : 300, () => act((x) => (x.phase === "roll" ? doRoll(x) : doMove(x, botPick(x, level)))));
+  };
+  const w = g.winner >= 0 ? g.seats[g.winner].name : "";
+  const restart = () => { clear(); setOver(false); setEarned(0); setL({ ...first, g: newLudo(first.g.seats.map((x) => ({ name: x.name, kind: x.kind })), first.g.fast) }); setKey((k) => k + 1); };
+  void again;
+  return (
+    <ScrollView style={s.c} contentContainerStyle={{ padding: 12, paddingBottom: 40 }}>
+      <LudoTable key={key} game={g} viewer={0} mine={g.seats.flatMap((x, i) => (x.kind === "human" ? [i] : []))} panels={g.seats.map((x) => ({ name: x.name }))} onRoll={() => act((x) => doRoll(x))} onMove={(i) => act((x) => doMove(x, i))} onIdle={onIdle} />
+      <TouchableOpacity onPress={onQuit}><Text style={s.quit}>‹ Quitter (la partie est gardée)</Text></TouchableOpacity>
+      <EndSheet visible={over} win={L.mode === "amies" || g.winner === 0} earned={earned} title={L.mode === "amies" ? `${w} gagne !` : g.winner === 0 ? "Tu as gagné !" : `${w} gagne… cette fois`} main="Rejouer" onMain={restart} second="Changer de mode" onSecond={onQuit} />
+    </ScrollView>
+  );
+}
+
+function Online({ first, onQuit, again }: { first: Room; onQuit: () => void; again: (r: Room) => void }) {
+  const [r, setR] = useState(first); const [pending, setPending] = useState(false); const [shown, setShown] = useState(false); const [bub, setBub] = useState<{ s: number; t: string; at: number } | null>(null);
+  const [, tick] = useState(0); const at = useRef(Date.now()); const ref = useRef(r); ref.current = r; const gone = useRef(false);
+  const put = useCallback((n: Room) => {
+    if (n.code !== ref.current.code || n.v < ref.current.v) return; // vieux message arrivé en retard
+    if (n.v > ref.current.v || !ref.current.g) at.current = Date.now();
+    ref.current = n; setR(n); if (n.say) setBub((b) => (b && b.at === n.say!.at ? b : { s: n.say!.s, t: SAYS[n.say!.m], at: n.say!.at }));
+  }, []);
+  const lost = () => { if (gone.current) return; gone.current = true; Alert.alert("Partie terminée", "Cette partie n'existe plus."); onQuit(); };
+  const pull = useCallback(() => apiRequest<Room>(`/ludo/${ref.current.code}`, { silent: true }).then(put).catch((e) => { if (e?.status === 404) lost(); }), []);
+  useRealtime((e) => { if (e.t === "ludo" && e.code === ref.current.code) { try { put(JSON.parse(e.s)); } catch {} } });
+  useEffect(() => { // secours si le temps réel est coupé, et retour dans l'appli
+    const iv = setInterval(() => { if (ref.current.g?.phase !== "over") pull(); }, 5000), t = setInterval(() => tick((x) => x + 1), 500);
+    const sub = AppState.addEventListener("change", (x) => { if (x === "active") pull(); });
+    return () => { clearInterval(iv); clearInterval(t); sub.remove(); };
+  }, []);
+  useEffect(() => { if (!bub) return; const t = setTimeout(() => setBub(null), 3000); return () => clearTimeout(t); }, [bub?.at]);
+  const post = async (path: string, body?: any) => { try { put(await apiRequest<Room>(`/ludo/${r.code}/${path}`, { method: "POST", body: body || {}, silent: true })); } catch (e: any) { if (e?.status === 404) lost(); else pull(); } };
+  const act = async (path: string, body?: any) => { if (pending) return; setPending(true); await post(path, body); setPending(false); };
+  const quit = () => { const bye = () => { gone.current = true; apiRequest(`/ludo/${r.code}/leave`, { method: "POST", silent: true }).catch(() => {}); onQuit(); }; if (!r.g || r.g.phase === "over") bye(); else Alert.alert("Quitter la partie ?", "Un robot jouera à ta place.", [{ text: "Rester", style: "cancel" }, { text: "Quitter", style: "destructive", onPress: bye }]); };
+  const left = Math.max(0, r.left - (Date.now() - at.current));
+
+  if (!r.g) return (
+    <ScrollView style={s.c} contentContainerStyle={{ padding: 18 }}>
+      <View style={[s.card, { alignItems: "center" }]}>
+        {r.pub ? <><ActivityIndicator color="#FF5470" size="large" /><Text style={[s.t, { marginTop: 12 }]}>On cherche des joueuses…</Text><Text style={[s.mut, { textAlign: "center" }]}>Si personne n'arrive, un robot complète la table dans {Math.ceil(Math.max(0, r.startIn - (Date.now() - at.current)) / 1000)} s.</Text></>
+          : <><Text style={s.mut}>Donne ce code à tes amies</Text><Text style={s.big} selectable>{r.code}</Text>
+            <GBtn title="📤 Inviter mes amies" onPress={() => Share.share({ message: `Viens jouer au Ludo avec moi sur Wali 🎲\nJeux › Ludo › Rejoindre, code : ${r.code}\n\nPas encore Wali ? https://bewali.naxaci.com/telecharger` }).catch(() => {})} /></>}
+        <View style={{ alignSelf: "stretch", marginTop: 16 }}>{Array.from({ length: r.size }, (_, i) => <View key={i} style={s.slot}><Text style={s.slotT}>{r.players[i] ? `✅ ${r.players[i].name}${i === r.me ? " (toi)" : ""}` : "⏳ Place libre"}</Text></View>)}</View>
+        {!r.pub && r.host ? <GBtn kind="green" title={r.players.length < r.size ? "Commencer avec des robots" : "Commencer"} onPress={() => post("start")} /> : null}
+        {!r.pub && !r.host ? <Text style={s.mut}>{r.players[0]?.name} va lancer la partie.</Text> : null}
+      </View>
+      <TouchableOpacity onPress={quit}><Text style={s.quit}>‹ Annuler</Text></TouchableOpacity>
+    </ScrollView>);
+  const g = r.g, away = r.players[r.me]?.away, win = g.winner === r.me;
+  const names = g.seats.map((x, i) => (i === r.me ? "Toi" : x.name)), game = { ...g, seats: g.seats.map((x, i) => ({ ...x, name: names[i] })) };
+  return (
+    <ScrollView style={s.c} contentContainerStyle={{ padding: 12, paddingBottom: 40 }}>
+      <LudoTable game={game} viewer={r.me} mine={away ? [] : [r.me]} rolling={pending && g.phase === "roll" && g.turn === r.me} clock={Math.min(1, left / 25000)}
+        panels={g.seats.map((x, i) => ({ name: names[i], sub: r.players[i]?.away ? "📵 absente, robot" : undefined, bubble: bub?.s === i ? bub.t : undefined }))}
+        onRoll={() => act("roll")} onMove={(i) => act("move", { i })} onIdle={() => { if (ref.current.g?.phase === "over" && !shown) { setShown(true); snd(ref.current.g.winner === ref.current.me ? "win" : "lose"); played("board"); } }} />
+      {away ? <GBtn kind="green" title="👋 Je suis là, je reprends !" onPress={() => post("back")} /> : null}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 14 }} contentContainerStyle={{ gap: 8 }}>{SAYS.map((x, m) => <TouchableOpacity key={m} style={s.say} onPress={() => post("say", { m })}><Text style={s.sayT}>{x}</Text></TouchableOpacity>)}</ScrollView>
+      <TouchableOpacity onPress={quit}><Text style={s.quit}>‹ Quitter la partie</Text></TouchableOpacity>
+      <EndSheet visible={shown} win={win} earned={r.stars || 0} title={win ? "Tu as gagné !" : `${names[g.winner] || ""} gagne !`} text={win ? "Bravo, championne !" : "Belle partie. La prochaine est pour toi."} main="Rejouer" onMain={() => { setShown(false); onQuit(); again(r); }} second="Retour" onSecond={() => { setShown(false); onQuit(); }} />
+    </ScrollView>
+  );
+}
 const s = StyleSheet.create({
-  c: { flex: 1, backgroundColor: colors.background },
-  h: { fontWeight: "800", fontSize: 18, color: colors.text, marginBottom: 10 }, h2: { fontWeight: "800", fontSize: 15, color: colors.text, marginTop: 20, marginBottom: 8 },
-  cta: { backgroundColor: colors.rose, borderRadius: 999, padding: 16, alignItems: "center", marginTop: 10 }, ctaText: { color: "#fff", fontWeight: "800", fontSize: 15 },
-  style: { backgroundColor: "#fff", borderRadius: 18, paddingHorizontal: 14, paddingVertical: 10, alignItems: "center" }, styleT: { fontWeight: "700", color: colors.text, fontSize: 12 },
-  note: { color: colors.textMuted, marginTop: 8, textAlign: "center", fontSize: 12.5 },
-  seat: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4 }, seatT: { color: "#fff", fontWeight: "800", fontSize: 10.5 },
-  hint: { color: "#fff", fontWeight: "800", marginVertical: 10 },
-  dice: { width: 64, height: 64, borderRadius: 18, backgroundColor: "#fff", alignItems: "center", justifyContent: "center" },
-  roll: { backgroundColor: colors.rose, borderRadius: 999, paddingHorizontal: 24, paddingVertical: 16 }, rollT: { color: "#fff", fontWeight: "800", fontSize: 16 },
-  over: { backgroundColor: "#fff", borderRadius: 28, padding: 20, alignItems: "center", marginTop: 16, alignSelf: "stretch" }, overT: { fontSize: 20, fontWeight: "800", color: colors.text },
+  c: { flex: 1, backgroundColor: "#FFF6F0" }, h: { fontFamily: F.hb, fontSize: 15, color: "#3B1D33", marginTop: 18 }, t: { fontFamily: F.h, fontSize: 18, color: "#3B1D33" },
+  mut: { color: "#6E5C68", fontSize: 12.5, lineHeight: 18, marginTop: 8 }, card: { backgroundColor: "#fff", borderRadius: 26, padding: 18, marginTop: 16 },
+  code: { width: 116, backgroundColor: "#FFF6F0", borderRadius: 18, textAlign: "center", fontFamily: F.h, fontSize: 20, color: "#3B1D33", letterSpacing: 3, borderWidth: 1.5, borderColor: "#F3C9CF" },
+  big: { fontFamily: F.h, fontSize: 52, letterSpacing: 10, color: "#FF5470" }, slot: { backgroundColor: "#FFF6F0", borderRadius: 16, padding: 13, marginTop: 7 }, slotT: { fontFamily: F.s, color: "#3B1D33" },
+  say: { backgroundColor: "#fff", borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9 }, sayT: { fontFamily: F.s, color: "#3B1D33", fontSize: 14 }, quit: { color: "#6E5C68", textAlign: "center", marginTop: 18, fontFamily: F.s },
 });

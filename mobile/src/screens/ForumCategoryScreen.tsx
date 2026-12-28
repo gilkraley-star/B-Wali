@@ -11,7 +11,7 @@ interface Post {
   id: string;
   title: string;
   body: string;
-  author: { pseudonyme: string };
+  author: { pseudonyme: string; flag?: string };
   _count: { comments: number };
 }
 
@@ -53,7 +53,7 @@ export default function ForumCategoryScreen({ route, navigation }: any) {
               {item.body}
             </Text>
             <Text style={styles.muted}>
-              {item.author.pseudonyme} · {item._count.comments} réponses
+              {item.author.flag ? item.author.flag + " " : ""}{item.author.pseudonyme} · {item._count.comments} réponses
             </Text>
           </Card>
         </TouchableOpacity>

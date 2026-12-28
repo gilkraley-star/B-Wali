@@ -358,7 +358,7 @@ router.delete("/contents/:type/:id", async (req: AuthRequest, res) => {
 
 const storyInput = z.object({
   title: z.string().min(3).max(200), summary: z.string().min(10).max(600),
-  category: z.enum(["CONTE", "HEROINE", "EDUCATION", "AMOUR", "ICI"]), credit: z.string().min(2).max(120),
+  category: z.enum(["CONTE", "HEROINE", "EDUCATION", "AMOUR", "ICI", "POLAR"]), credit: z.string().min(2).max(120),
   chapters: z.array(z.object({ title: z.string().min(1).max(200), body: z.string().min(10).max(30000) })).min(1).max(40),
   publish: z.boolean().optional(),
 });
@@ -397,7 +397,7 @@ router.delete("/forum-posts/:id", async (req: AuthRequest, res) => {
 // ---------------------------------------------------------------------------
 router.get("/courses", async (_req, res) => {
   const courses = await prisma.course.findMany({ include: { _count: { select: { enrollments: true } } }, orderBy: { createdAt: "asc" } });
-  res.json(courses.map((c) => ({ id: c.id, slug: c.slug, title: c.title, status: c.status, state: c.state, certTemplateId: c.certTemplateId, startsAt: c.startsAt, postponedTo: c.postponedTo, enrollments: c._count.enrollments, format: c.format, certified: c.certified, hasTest: c.hasTest, qcm: JSON.parse(c.qcmJson || "[]"), videos: JSON.parse(c.videosJson || "[]").map((v: any) => ({ id: v.id, title: v.title })) })));
+  res.json(courses.map((c) => ({ id: c.id, slug: c.slug, title: c.title, status: c.status, state: c.state, certTemplateId: c.certTemplateId, startsAt: c.startsAt, postponedTo: c.postponedTo, enrollments: c._count.enrollments, priceFcfa: c.priceFcfa, payInfo: c.payInfo, format: c.format, certified: c.certified, hasTest: c.hasTest, qcm: JSON.parse(c.qcmJson || "[]"), videos: JSON.parse(c.videosJson || "[]").map((v: any) => ({ id: v.id, title: v.title })) })));
 });
 
 // ---------------------------------------------------------------------------
@@ -501,16 +501,40 @@ router.post("/courses", async (req: AuthRequest, res) => {
 // Contenu d'une formation : options (attestation, test), questions du test, vidéos.
 const qcmSchema = z.array(z.object({ q: z.string().trim().min(3).max(300), options: z.array(z.string().trim().min(1).max(160)).min(2).max(5), correct: z.number().int().min(0).max(4) }).refine((x) => x.correct < x.options.length, { message: "Bonne réponse invalide." })).max(60);
 router.patch("/courses/:id/content", async (req: AuthRequest, res) => {
-  const p = z.object({ certified: z.boolean().optional(), hasTest: z.boolean().optional(), qcm: qcmSchema.optional() }).safeParse(req.body);
+  const p = z.object({ certified: z.boolean().optional(), hasTest: z.boolean().optional(), qcm: qcmSchema.optional(), priceFcfa: z.number().int().min(0).max(2000000).optional(), payInfo: z.string().trim().max(300).nullable().optional() }).safeParse(req.body);
   if (!p.success) return res.status(400).json({ error: p.error.issues[0]?.message || "Test invalide : chaque question a une bonne réponse parmi ses choix." });
   const data: any = {};
   if (p.data.certified !== undefined) { data.certified = p.data.certified; if (!p.data.certified) data.hasTest = false; }
   if (p.data.hasTest !== undefined && p.data.certified !== false) data.hasTest = p.data.hasTest;
+  if (p.data.payInfo !== undefined) data.payInfo = p.data.payInfo || null;
+  if (p.data.priceFcfa !== undefined) {
+    data.priceFcfa = p.data.priceFcfa;
+    if (p.data.priceFcfa > 0) {
+      const cur = await prisma.course.findUnique({ where: { id: req.params.id }, select: { payInfo: true } });
+      if (!(p.data.payInfo ?? cur?.payInfo)) return res.status(400).json({ error: "Écris où envoyer l'argent (numéro et nom Mobile Money)." });
+    } else await prisma.enrollment.updateMany({ where: { courseId: req.params.id, payStatus: { in: ["A_PAYER", "A_VERIFIER", "REFUSE"] } }, data: { payStatus: "GRATUIT" } }); // redevenue gratuite : tout le monde entre
+  }
   if (p.data.qcm) data.qcmJson = JSON.stringify(p.data.qcm);
   const c = await prisma.course.update({ where: { id: req.params.id }, data });
   await audit(req.userId, "UPDATE_COURSE_CONTENT", c.title);
   res.json({ ok: true });
 });
+// Paiements des formations : l'équipe compare avec les SMS de son compte Mobile Money, puis confirme ou refuse.
+router.get("/payments", async (_req, res) => {
+  const l = await prisma.enrollment.findMany({ where: { payStatus: { not: "GRATUIT" } }, include: { course: { select: { title: true } } }, orderBy: { createdAt: "desc" }, take: 500 });
+  const rank: Record<string, number> = { A_VERIFIER: 0, A_PAYER: 1, REFUSE: 2, PAYE: 3 };
+  res.json(l.map((e) => ({ id: e.id, course: e.course.title, name: e.fullName, status: e.payStatus, amount: e.payAmount, ref: e.payRef, phone: e.payPhone, note: e.payNote, paidAt: e.paidAt, at: e.createdAt })).sort((a, b) => rank[a.status] - rank[b.status]));
+});
+router.post("/payments/:id", async (req: AuthRequest, res) => {
+  const p = z.object({ ok: z.boolean(), note: z.string().trim().max(200).optional() }).safeParse(req.body);
+  if (!p.success) return res.status(400).json({ error: "Réponse invalide." });
+  const e = await prisma.enrollment.findUnique({ where: { id: req.params.id }, include: { course: true } });
+  if (!e) return res.status(404).json({ error: "Inscription introuvable." });
+  await prisma.enrollment.update({ where: { id: e.id }, data: p.data.ok ? { payStatus: "PAYE", paidAt: new Date(), payNote: null } : { payStatus: "REFUSE", payNote: p.data.note || "Paiement non retrouvé.", paidAt: null } });
+  await audit(req.userId, p.data.ok ? "CONFIRM_PAYMENT" : "REFUSE_PAYMENT", `${e.course.title} · ${e.payAmount ?? 0} F CFA · ${e.payRef || "sans numéro"}`);
+  res.json({ ok: true });
+});
+
 // Envoi d'une vidéo : le fichier est envoyé tel quel (corps brut), le titre est dans l'adresse.
 router.post("/courses/:id/videos", async (req: AuthRequest, res) => {
   const course = await prisma.course.findUnique({ where: { id: req.params.id } });

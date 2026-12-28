@@ -1,102 +1,69 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Dimensions, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
 import { play as snd } from "../../games/sounds";
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { colors, spacing } from "../../theme/colors";
-import { GameState, applyMove, botMove, newGame, simulate } from "../../games/awale";
-import { submitBotGame } from "../../games/gamesStore";
+import { GameState, applyMove, botMove, newGame, playable, simulate } from "../../games/awale";
+import { submitBotGame, played } from "../../games/gamesStore";
+import { Choice, EndSheet, F, GBtn, Hero, HowTo, Pop, useTimers } from "../../games/kit";
 
-const SEEDS = ["#FF5470", "#FFD84D", "#2FB872", "#4C8DFF", "#C16BFF"];
-// Ordre d'affichage : rangée du haut = trous 11→6 (le téléphone), rangée du bas = trous 0→5 (toi)
-const TOP = [11, 10, 9, 8, 7, 6];
-const BOTTOM = [0, 1, 2, 3, 4, 5];
+const TOP = [11, 10, 9, 8, 7, 6], BOTTOM = [0, 1, 2, 3, 4, 5];
+const SEED = ["rgb(233,196,140)", "rgb(214,170,112)", "rgb(245,214,164)", "rgb(196,150,94)"];
+const SPOT: [number, number][] = [[50, 50], [30, 38], [70, 40], [38, 68], [64, 70], [50, 24], [22, 58], [78, 60], [50, 82], [34, 20], [68, 20], [50, 62], [20, 40], [80, 42]];
 
 export default function AwaleScreen({ navigation }: any) {
-  const [step, setStep] = useState<"menu" | "game">("menu");
-  const [g, setG] = useState<GameState>(newGame());
-  const [busy, setBusy] = useState(false);
-  const [last, setLast] = useState(-1);
-  const [msg, setMsg] = useState("");
-  const [stars, setStars] = useState(0);
-  const timers = useRef<any[]>([]);
-  useEffect(() => { navigation.setOptions({ title: "Awalé 🌰" }); return () => timers.current.forEach(clearTimeout); }, []);
-  const after = (ms: number, fn: () => void) => { timers.current.push(setTimeout(fn, ms)); };
+  const [mode, setMode] = useState<"menu" | "bot" | "amie">("menu"); const [level, setLevel] = useState(2);
+  const [g, setG] = useState<GameState>(newGame()); const [busy, setBusy] = useState(false); const [last, setLast] = useState(-1);
+  const [msg, setMsg] = useState(""); const [earned, setEarned] = useState(0); const [show, setShow] = useState(false); const [n, setN] = useState(0);
+  const { after, clear } = useTimers(); const m = useRef(mode); m.current = mode;
+  useEffect(() => { navigation.setOptions({ title: "Awalé 🌰" }); }, []);
+  function begin(x: "bot" | "amie") { clear(); setG(newGame()); setBusy(false); setLast(-1); setMsg(""); setShow(false); setEarned(0); setMode(x); }
+  const who = (side: number) => (mode === "bot" ? (side ? "Le robot" : "Toi") : side ? "Joueuse 2" : "Joueuse 1");
 
-  function begin() { timers.current.forEach(clearTimeout); setG(newGame()); setBusy(false); setLast(-1); setMsg(""); setStars(0); setStep("game"); }
-
-  function play(i: number, state: GameState) {
-    const r = simulate(state.pits, i);
-    setBusy(true);
-    r.frames.forEach((fr, k) => after(230 * (k + 1), () => { snd("seed"); setG((cur) => ({ ...cur, pits: fr.pits })); setLast(fr.idx); }));
-    after(230 * (r.frames.length + 1) + 150, () => {
-      const { state: ns, captured } = applyMove(state, i);
-      setG(ns); setBusy(false);
-      if (captured) snd("capture");
-      const mover = i < 6 ? 0 : 1;
-      setLast(captured ? -1 : r.lastIdx);
-      setMsg(captured ? (mover === 0 ? `Bravo ! +${captured} 🌰` : `Elle gagne ${captured} 🌰`) : "");
-      if (ns.over) {
-        const win = ns.score[0] > ns.score[1];
-        after(500, () => snd(win ? "win" : "lose"));
-        submitBotGame("awale", win ? "win" : "loss").then(setStars);
-      } else if (ns.turn === 1) after(800, () => { const b = botMove(ns.pits); if (b >= 0) play(b, ns); });
+  function play(i: number, st: GameState) {
+    const r = simulate(st.pits, i), t = r.frames.length > 8 ? 140 : 190; setBusy(true); setMsg("");
+    r.frames.forEach((fr, k) => after(t * (k + 1), () => { snd("seed"); setG((c) => ({ ...c, pits: fr.pits })); setLast(fr.idx); }));
+    after(t * (r.frames.length + 1) + 200, () => {
+      const { state: ns, captured } = applyMove(st, i); setG(ns); setLast(-1);
+      if (captured) { snd("capture"); setN((x) => x + 1); setMsg(`${m.current === "bot" ? (st.turn ? "Le robot prend" : "Tu prends") : `Joueuse ${st.turn + 1} prend`} ${captured} graines 🌰`); }
+      if (ns.over) { after(600, () => { const win = ns.score[0] > ns.score[1]; snd(m.current === "amie" || win ? "win" : "lose"); setShow(true); if (m.current === "bot") submitBotGame("awale", win ? "win" : "loss").then(setEarned); else played("board"); }); return; }
+      if (m.current === "bot" && ns.turn === 1) after(650, () => { const b = botMove(ns, [1, 3, 5][level - 1]); if (b >= 0) play(b, ns); });
+      else setBusy(false);
     });
   }
-
-  if (step === "menu") {
-    return (
-      <ScrollView style={s.c} contentContainerStyle={{ padding: spacing.lg }}>
-        <Text style={s.h}>Comment jouer ?</Text>
-        {[["👆", "Touche un trou", "Choisis un trou de ton côté (en bas) qui a des graines."], ["🔄", "Les graines tournent", "Elles se posent une par une dans les trous suivants, en tournant."], ["🏆", "Gagne des graines", "Si la dernière tombe chez l'autre sur 2 ou 3 graines, tu les prends ! Le premier à 25 graines gagne."]].map((x) => (
-          <View key={x[1]} style={s.how}><Text style={{ fontSize: 26 }}>{x[0]}</Text><View style={{ flex: 1 }}><Text style={s.howT}>{x[1]}</Text><Text style={s.howX}>{x[2]}</Text></View></View>))}
-        <TouchableOpacity style={s.cta} onPress={begin}><Text style={s.ctaText}>🤖 Jouer contre le téléphone</Text></TouchableOpacity>
-        <Text style={s.note}>📴 Sans internet. Le jeu à deux filles en ligne arrivera plus tard.</Text>
-      </ScrollView>
-    );
-  }
-  const myTurn = g.turn === 0 && !g.over && !busy;
-  const pit = (i: number) => {
-    const can = i < 6 && myTurn && g.pits[i] > 0;
-    return (
-      <TouchableOpacity key={i} disabled={!can} onPress={() => play(i, g)} style={[s.pit, i === last && { borderColor: "#FFD84D" }, can && { borderColor: "#fff" }]}>
-        <View style={s.seedRow}>{Array.from({ length: Math.min(g.pits[i], 12) }).map((_, k) => <View key={k} style={[s.seed, { backgroundColor: SEEDS[(k + i) % SEEDS.length] }]} />)}</View>
-        <Text style={s.count}>{g.pits[i]}</Text>
-      </TouchableOpacity>
-    );
-  };
-  const win = g.score[0] > g.score[1];
+  if (mode === "menu") return (
+    <ScrollView style={s.c} contentContainerStyle={{ padding: 18, paddingBottom: 40 }}>
+      <Hero e="🌰" colors={["#C8752E", "#FF8A5B"]} title="Awalé" text="Le grand jeu de graines d'Afrique. Simple à apprendre, malin à jouer." />
+      <Text style={s.h}>Force du robot</Text><Choice value={level} onChange={setLevel} items={[[1, "Facile"], [2, "Moyen"], [3, "Fort"]]} />
+      <GBtn title="🤖 Contre le robot" onPress={() => begin("bot")} /><GBtn kind="soft" title="👭 À deux sur ce téléphone" style={{ marginTop: 8 }} onPress={() => begin("amie")} />
+      <Text style={s.h}>Comment jouer ?</Text>
+      <HowTo items={[["👆", "Choisis un trou de ton côté", "Toutes ses graines partent, une par une, dans les trous suivants."], ["🌰", "Prends des graines", "Ta dernière graine tombe en face et le trou en a maintenant 2 ou 3 ? Elles sont à toi, avec les trous d'avant s'ils ont aussi 2 ou 3."], ["🤝", "On ne vide pas l'autre", "Si l'autre n'a plus rien, tu dois lui donner des graines quand tu peux."], ["🏆", "25 graines pour gagner", "Il y a 48 graines en tout."]]} />
+    </ScrollView>);
+  const ok = !busy && !g.over ? playable(g.pits, g.turn) : []; const w = (Dimensions.get("window").width - 24 - 28 - 25) / 6;
+  const pit = (i: number) => { const can = ok.includes(i) && (mode === "amie" || i < 6), k = g.pits[i]; return (
+    <TouchableOpacity key={i} disabled={!can} onPress={() => play(i, g)} activeOpacity={0.75} accessibilityLabel={`Trou ${i + 1}, ${k} graines`} style={{ alignItems: "center" }}>
+      <View style={[s.pit, { width: w, height: w * 1.35, borderRadius: w / 2 }, can && { borderColor: "rgb(255,216,77)" }, i === last && { borderColor: "rgb(255,255,255)", backgroundColor: "rgb(120,66,28)" }]}>
+        {SPOT.slice(0, Math.min(k, 14)).map(([x, y], q) => <View key={q} style={{ position: "absolute", left: `${x}%`, top: `${y}%`, width: w * 0.23, height: w * 0.23, marginLeft: -w * 0.115, marginTop: -w * 0.115, borderRadius: w, backgroundColor: SEED[(q + i) % 4], borderWidth: 1, borderColor: "rgb(110,62,26)" }} />)}
+      </View><Text style={s.n}>{k}</Text>
+    </TouchableOpacity>); };
+  const bank = (side: 0 | 1) => (
+    <View style={[s.bank, g.turn === side && !g.over && { borderColor: "#FF5470" }]}><Text style={s.bankT}>{side && mode === "bot" ? "🤖 " : "👧🏾 "}{who(side)}</Text>
+      <View style={s.track}><View style={[s.fill, { width: `${Math.min(100, (g.score[side] / 25) * 100)}%` }]} /></View><Text style={s.score}>{g.score[side]}<Text style={{ fontSize: 12 }}>/25</Text></Text></View>);
+  const win = g.score[0] > g.score[1], tie = g.score[0] === g.score[1];
   return (
-    <ScrollView style={s.c} contentContainerStyle={{ padding: spacing.lg }}>
-      <View style={s.score}><Text style={s.scoreT}>🤖 Le téléphone : {g.score[1]}</Text><Text style={s.scoreT}>Toi : {g.score[0]}</Text></View>
-      <View style={s.board}>
-        <View style={s.row}>{TOP.map(pit)}</View>
-        <View style={s.row}>{BOTTOM.map(pit)}</View>
-      </View>
-      <Text style={s.hint}>{msg || (g.over ? "Terminé" : myTurn ? "À toi !" : "Il réfléchit…")}</Text>
-      {g.over && (
-        <View style={s.over}>
-          <Text style={{ fontSize: 48 }}>{win ? "🏆" : "💪"}</Text>
-          <Text style={s.overT}>{win ? "Bravo, tu as gagné !" : g.score[0] === g.score[1] ? "Égalité !" : "Le téléphone gagne… cette fois"}</Text>
-          <Text style={s.note}>+{stars} ⭐ pour le classement</Text>
-          <TouchableOpacity style={[s.cta, { alignSelf: "stretch" }]} onPress={begin}><Text style={s.ctaText}>Rejouer</Text></TouchableOpacity>
-        </View>)}
-    </ScrollView>
-  );
+    <ScrollView style={s.c} contentContainerStyle={{ padding: 12, paddingBottom: 40 }}>
+      {bank(1)}
+      <LinearGradient colors={["rgb(176,104,48)", "rgb(128,70,28)"]} style={s.board}><View style={s.row}>{TOP.map(pit)}</View><View style={s.line} /><View style={s.row}>{BOTTOM.map(pit)}</View></LinearGradient>
+      {bank(0)}
+      {msg ? <Pop key={n}><Text style={s.msg}>{msg}</Text></Pop> : <Text style={s.msg}>{g.over ? "Partie terminée" : busy ? (mode === "bot" && g.turn === 1 ? "Le robot réfléchit…" : " ") : mode === "bot" ? "À toi ! Touche un trou doré." : `Au tour de ${who(g.turn)}`}</Text>}
+      <TouchableOpacity onPress={() => { clear(); setMode("menu"); }}><Text style={s.quit}>‹ Quitter la partie</Text></TouchableOpacity>
+      <EndSheet visible={show} win={win || mode === "amie"} earned={earned} title={tie ? "Égalité !" : `${who(win ? 0 : 1)} ${mode === "bot" && win ? "as gagné !" : "gagne !"}`} text={`${g.score[0]} graines contre ${g.score[1]}.`} main="Rejouer" onMain={() => begin(mode as any)} second="Retour" onSecond={() => { setShow(false); setMode("menu"); }} />
+    </ScrollView>);
 }
-
 const s = StyleSheet.create({
-  c: { flex: 1, backgroundColor: colors.background },
-  h: { fontWeight: "800", fontSize: 18, color: colors.text, marginBottom: 10 },
-  how: { flexDirection: "row", gap: 12, backgroundColor: "#fff", borderRadius: 20, padding: 14, marginBottom: 10, alignItems: "center" },
-  howT: { fontWeight: "800", color: colors.text }, howX: { color: colors.textMuted, fontSize: 13, marginTop: 2 },
-  cta: { backgroundColor: colors.rose, borderRadius: 999, padding: 16, alignItems: "center", marginTop: 10 }, ctaText: { color: "#fff", fontWeight: "800", fontSize: 16 },
-  note: { color: colors.textMuted, marginTop: 8, textAlign: "center", fontSize: 12.5 },
-  score: { flexDirection: "row", justifyContent: "space-between", marginBottom: 10 }, scoreT: { fontWeight: "800", color: colors.text },
-  board: { backgroundColor: "#8B4A1B", borderRadius: 28, padding: 8, gap: 8, borderWidth: 4, borderColor: "#5E3010" },
-  row: { flexDirection: "row", justifyContent: "space-between", gap: 4 },
-  pit: { flex: 1, aspectRatio: 0.78, borderRadius: 30, backgroundColor: "#3B1D0A", borderWidth: 3, borderColor: "#5E3010", alignItems: "center", justifyContent: "space-between", paddingVertical: 4 },
-  seedRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", paddingHorizontal: 2, gap: 1, flex: 1 },
-  seed: { width: 8, height: 8, borderRadius: 4, margin: 0.5 },
-  count: { color: "#FFE9A8", fontWeight: "800", fontSize: 12 },
-  hint: { textAlign: "center", marginTop: 12, fontWeight: "700", color: colors.text },
-  over: { backgroundColor: "#fff", borderRadius: 28, padding: 20, alignItems: "center", marginTop: 16 }, overT: { fontSize: 20, fontWeight: "800", color: colors.text },
+  c: { flex: 1, backgroundColor: "#FFF6F0" }, h: { fontFamily: F.hb, fontSize: 15, color: "#3B1D33", marginTop: 18 },
+  board: { borderRadius: 34, padding: 14, marginVertical: 10, borderWidth: 4, borderColor: "rgb(92,48,18)" }, row: { flexDirection: "row", justifyContent: "space-between" }, line: { height: 2, backgroundColor: "rgba(60,28,8,0.35)", marginVertical: 8 },
+  pit: { backgroundColor: "rgb(84,44,16)", borderWidth: 3, borderColor: "rgb(100,54,20)", overflow: "hidden" }, n: { color: "rgb(255,233,190)", fontFamily: F.b, fontSize: 13, marginTop: 2 },
+  bank: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "#fff", borderRadius: 20, padding: 12, borderWidth: 2.5, borderColor: "transparent" }, bankT: { fontFamily: F.b, color: "#3B1D33", width: 104, fontSize: 13 },
+  track: { flex: 1, height: 9, borderRadius: 5, backgroundColor: "#F1E0E8", overflow: "hidden" }, fill: { height: 9, borderRadius: 5, backgroundColor: "rgb(200,117,46)" }, score: { fontFamily: F.h, fontSize: 18, color: "#3B1D33" },
+  msg: { textAlign: "center", fontFamily: F.hb, color: "#3B1D33", marginTop: 14, fontSize: 15 }, quit: { color: "#6E5C68", textAlign: "center", marginTop: 18, fontFamily: F.s },
 });

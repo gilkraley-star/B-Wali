@@ -1,106 +1,54 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { useFocusEffect } from "@react-navigation/native";
 import { ScrollView, FlatList, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { apiRequest, ApiError } from "../api/client";
-import { cacheSavedArticles, getCachedSavedArticles } from "../storage/offlineStorage";
 import { useI18n } from "../i18n";
 import { colors, spacing } from "../theme/colors";
-import { Card, ScreenTitle } from "../theme/ui";
+import { ScreenTitle, TextInput } from "../theme/ui";
 
-interface Category {
-  id: string;
-  slug: string;
-  titleFr: string;
-}
-
-interface Article {
-  id: string;
-  slug: string;
-  titleFr: string;
-  category?: { titleFr: string };
-}
+interface Category { id: string; slug: string; titleFr: string }
+interface Article { id: string; slug: string; titleFr: string; bodyFr?: string; categoryId?: string; category?: { titleFr: string; slug?: string } }
+const LOOK: Record<string, [string, string, string]> = { "cycle-menstruel": ["🩸", "#FFE3E8", "Le cycle"], "premieres-regles": ["🌸", "#FFE8F1", "Premières règles"], "hygiene-menstruelle": ["🧼", "#DDF5F0", "Hygiène"], puberte: ["🌱", "#DDF5E4", "Puberté"], contraception: ["💊", "#EBDDFF", "Contraception"], ist: ["🛡️", "#DCEBFF", "IST"], consentement: ["✋🏾", "#FFF3C4", "Consentement"], violences: ["💜", "#F3E4FF", "Violences"], "sante-mentale": ["🧠", "#FFE8D6", "Moral"], "grossesse-maternite": ["🤰🏾", "#FFE3E8", "Grossesse"] };
+const plain = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+export const readTime = (t?: string) => Math.max(1, Math.round((t || "").split(/\s+/).length / 170));
 
 export default function LibraryScreen({ navigation }: any) {
   const { t } = useI18n();
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [articles, setArticles] = useState<Article[]>([]);
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
-  const [offline, setOffline] = useState(false);
-
-  const load = async (categorySlug?: string | null) => {
-    try {
-      const [cats, arts] = await Promise.all([
-        apiRequest<Category[]>("/content/categories"),
-        apiRequest<Article[]>(`/content/articles${categorySlug ? `?category=${categorySlug}` : ""}`),
-      ]);
-      setCategories(cats);
-      setArticles(arts);
-      setOffline(false);
-      if (!categorySlug) await cacheSavedArticles(arts);
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 0) {
-        const cached = await getCachedSavedArticles<Article>();
-        setArticles(cached);
-        setOffline(true);
-      }
-    }
-  };
-
-  useFocusEffect(useCallback(() => { load(selectedCategory); }, [selectedCategory]));
-
+  const [cats, setCats] = useState<Category[]>([]);
+  const [arts, setArts] = useState<Article[] | null>(null);
+  const [cat, setCat] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  useFocusEffect(useCallback(() => {
+    // apiRequest redonne la dernière version gardée sur le téléphone quand il n'y a pas internet.
+    Promise.all([apiRequest<Category[]>("/content/categories", { silent: true }), apiRequest<Article[]>("/content/articles", { silent: true })])
+      .then(([c, a]) => { setCats(c); setArts(a); setError(null); }).catch((e) => { setError(e instanceof ApiError && e.status === 0 ? "📴 Connecte-toi à internet une première fois pour charger les fiches." : e.message); setArts((x) => x || []); });
+  }, []));
+  const slugOf = (a: Article) => a.category?.slug || cats.find((c) => c.id === a.categoryId || c.titleFr === a.category?.titleFr)?.slug || "";
+  const used = cats.filter((c) => (arts || []).some((a) => slugOf(a) === c.slug));
+  const shown = useMemo(() => (arts || []).filter((a) => (!cat || slugOf(a) === cat) && (!q.trim() || plain(a.titleFr + " " + (a.bodyFr || "")).includes(plain(q.trim())))), [arts, cat, q, cats]);
   return (
-    <FlatList
-      style={styles.container}
-      contentContainerStyle={{ padding: spacing.lg }}
-      data={articles}
-      keyExtractor={(a) => a.id}
+    <FlatList style={s.c} contentContainerStyle={{ padding: spacing.lg }} data={shown} keyExtractor={(a) => a.id} keyboardShouldPersistTaps="handled"
       ListHeaderComponent={
         <View>
           <ScreenTitle>{t("library_title")}</ScreenTitle>
-          {offline && <Text style={styles.offlineBadge}>{t("offline_notice")}</Text>}
-          <Text style={styles.sectionHeader}>{t("library_categories")}</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow} style={{ marginHorizontal: -spacing.lg, paddingHorizontal: spacing.lg, flexGrow: 0 }}>
-            <TouchableOpacity
-              style={[styles.chip, !selectedCategory && styles.chipActive]}
-              onPress={() => setSelectedCategory(null)}
-            >
-              <Text style={!selectedCategory ? styles.chipTextActive : styles.chipText}>Tout</Text>
-            </TouchableOpacity>
-            {categories.map((c) => (
-              <TouchableOpacity
-                key={c.id}
-                style={[styles.chip, selectedCategory === c.slug && styles.chipActive]}
-                onPress={() => setSelectedCategory(c.slug)}
-              >
-                <Text style={selectedCategory === c.slug ? styles.chipTextActive : styles.chipText}>
-                  {c.titleFr}
-                </Text>
-              </TouchableOpacity>
-            ))}
+          <TextInput value={q} onChangeText={setQ} placeholder="🔎 Règles, douleur, vaccin…" autoCorrect={false} />
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 12, flexGrow: 0 }}>
+            {[null, ...used].map((c) => { const on = cat === (c?.slug || null), l = c ? LOOK[c.slug] : null; return <TouchableOpacity key={c?.slug || "all"} onPress={() => setCat(c?.slug || null)} style={[s.chip, on && s.chipOn]}><Text style={[s.chipT, on && { color: "#fff" }]}>{c ? (l ? l[0] + " " + l[2] : c.titleFr) : "Tout"}</Text></TouchableOpacity>; })}
           </ScrollView>
-        </View>
-      }
-      renderItem={({ item }) => (
-        <TouchableOpacity onPress={() => navigation.navigate("Article", { slug: item.slug })}>
-          <Card>
-            <Text style={styles.articleTitle}>{item.titleFr}</Text>
-            {item.category && <Text style={styles.muted}>{item.category.titleFr}</Text>}
-          </Card>
-        </TouchableOpacity>
-      )}
-    />
+          {error ? <Text style={s.mut}>{error}</Text> : null}
+          {arts && !error && !shown.length ? <Text style={s.mut}>{q ? "Aucune fiche avec ce mot. Tu peux poser ta question à une professionnelle." : "Les fiches arrivent après relecture par l'équipe."}</Text> : null}
+        </View>}
+      renderItem={({ item: a }) => { const l = LOOK[slugOf(a)] || ["📖", "#FFE9DE", ""]; return (
+        <TouchableOpacity style={s.card} activeOpacity={0.88} onPress={() => navigation.navigate("Article", { slug: a.slug })}>
+          <View style={[s.ico, { backgroundColor: l[1] }]}><Text style={{ fontSize: 26 }}>{l[0]}</Text></View>
+          <View style={{ flex: 1 }}><Text style={s.t}>{a.titleFr}</Text><Text style={s.mut}>{l[2] || a.category?.titleFr || ""}{a.bodyFr ? ` · ${readTime(a.bodyFr)} min` : ""}</Text></View><Text style={{ color: "#FF5470", fontSize: 22 }}>›</Text>
+        </TouchableOpacity>); }} />
   );
 }
-
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  sectionHeader: { fontSize: 14, color: colors.textMuted, marginBottom: spacing.xs, textTransform: "uppercase" },
-  chipsRow: { flexDirection: "row", gap: spacing.sm, paddingRight: spacing.xl, marginBottom: spacing.md },
-  chip: { paddingVertical: spacing.sm, paddingHorizontal: spacing.md, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  chipActive: { backgroundColor: colors.corail, borderColor: colors.corail },
-  chipText: { color: colors.text, fontSize: 13 },
-  chipTextActive: { color: "#fff", fontSize: 13, fontWeight: "600" },
-  articleTitle: { fontSize: 16, fontWeight: "600", color: colors.prune },
-  muted: { color: colors.textMuted, marginTop: 2, fontSize: 13 },
-  offlineBadge: { backgroundColor: colors.warning, color: "#fff", padding: spacing.sm, borderRadius: 8, marginBottom: spacing.sm, overflow: "hidden" },
+const s = StyleSheet.create({
+  c: { flex: 1, backgroundColor: colors.background },
+  chip: { backgroundColor: "#fff", borderRadius: 999, borderWidth: 1.5, borderColor: "#F3DEE1", paddingHorizontal: 14, paddingVertical: 9, marginRight: 8 }, chipOn: { backgroundColor: "#FF5470", borderColor: "#FF5470" }, chipT: { color: "#3B1D33", fontFamily: "Inter_600SemiBold", fontSize: 13 },
+  card: { flexDirection: "row", alignItems: "center", gap: 14, backgroundColor: "#fff", borderRadius: 22, padding: 14, marginBottom: 10 }, ico: { width: 52, height: 52, borderRadius: 18, alignItems: "center", justifyContent: "center" },
+  t: { fontFamily: "Poppins_700Bold", fontSize: 15, lineHeight: 21, color: colors.prune }, mut: { color: colors.textMuted, marginTop: 2, fontSize: 12.5, lineHeight: 18 },
 });

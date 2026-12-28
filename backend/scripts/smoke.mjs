@@ -91,7 +91,7 @@ const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
   check("public : fiches visibles après validation, avec sources", r.status === 200 && r.data.length >= 8 && r.data[0].sources.length > 0);
   check("public : pas de champs internes exposés", !("reviewNote" in r.data[0]) && !("sourcesJson" in r.data[0]));
   r = await call("GET", "/catalog/income");
-  check("public : activités de revenus (dont 2 sans argent)", r.status === 200 && r.data.length === 10 && r.data.filter((a) => a.capitalMinFcfa === 0).length === 2);
+  check("public : activités de revenus (dont 3 sans argent)", r.status === 200 && r.data.length === 18 && r.data.filter((a) => a.capitalMinFcfa === 0).length === 3);
 
   // 5. Création d'un compte professionnel avec photo
   r = await call("POST", "/admin/users", { token: admin, body: { email: "sf@test.org", fullName: "Mireille Test", profession: "Sage-femme", role: "PROFESSIONNELLE", certified: true, photo: "data:image/png;base64,AAAA" } });
@@ -164,6 +164,38 @@ const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
   const autreFille = r.data.token;
   r = await call("GET", `/messages/conversations/${convId}`, { token: autreFille });
   check("une autre utilisatrice ne peut pas lire une conversation qui n'est pas la sienne", r.status === 404);
+
+  // 6quater. Jeux : quiz à choix, petits jeux, Ludo en ligne
+  r = await call("POST", "/games/quiz2", { token: fille, body: { kind: "culture", level: 1, answers: [0, 1, 2, 3, 0, 1, 2, 3] } });
+  check("quiz à choix corrigé par le serveur", r.status === 200 && r.data.right >= 0 && r.data.earned === r.data.right * 5, JSON.stringify(r.data));
+  r = await call("POST", "/games/quiz2", { token: fille, body: { kind: "culture", level: 50, answers: [0, 0, 0, 0, 0, 0, 0, 0] } });
+  check("niveau fermé refusé", r.status === 403);
+  r = await call("POST", "/games/play", { token: fille, body: { game: "fruits", stars: 3, clientId: "essai-fruits-1" } });
+  const again = await call("POST", "/games/play", { token: fille, body: { game: "fruits", stars: 3, clientId: "essai-fruits-1" } });
+  check("étoiles d'un petit jeu, une seule fois", r.data.earned === 24 && again.data.earned === 0);
+  r = await call("POST", "/ludo/create", { token: fille, body: { size: 2, fast: true } });
+  const code = r.data.code;
+  check("Ludo : partie créée avec un code", r.status === 200 && /^[A-Z]{4}$/.test(code) && r.data.g === null);
+  r = await call("GET", `/ludo/${code}`, { token: autreFille });
+  check("Ludo : une inconnue ne voit pas la partie", r.status === 404);
+  r = await call("POST", "/ludo/join", { token: autreFille, body: { code: code.toLowerCase() } });
+  check("Ludo : une amie rejoint, la partie commence", r.status === 200 && !!r.data.g && r.data.me === 1);
+  r = await call("POST", "/ludo/join", { token: pro, body: { code } });
+  check("Ludo : partie complète refusée", r.status === 409);
+  let L = (await call("GET", `/ludo/${code}`, { token: fille })).data;
+  r = await call("POST", `/ludo/${code}/roll`, { token: L.g.turn === 0 ? autreFille : fille, body: {} });
+  check("Ludo : jouer hors de son tour est refusé", r.status === 409);
+  let coups = 0;
+  while (L.g.phase !== "over" && coups < 1500) {
+    const t = L.g.turn === 0 ? fille : autreFille;
+    if (L.g.phase === "roll") L = (await call("POST", `/ludo/${code}/roll`, { token: t, body: {} })).data;
+    else { let ok = null; const n = L.g.pos[L.g.turn].length; for (let i = n - 1; i >= 0 && !ok; i--) { const x = await call("POST", `/ludo/${code}/move`, { token: t, body: { i } }); if (x.status === 200) ok = x.data; } L = ok; }
+    coups++;
+  }
+  check("Ludo : partie jouée jusqu'au bout", L.g.phase === "over" && L.g.winner >= 0, "coups " + coups);
+  await new Promise((x) => setTimeout(x, 300));
+  r = await call("GET", `/ludo/${code}`, { token: L.g.winner === 0 ? fille : autreFille });
+  check("Ludo : étoiles de la gagnante données par le serveur", r.data.stars === 50, JSON.stringify(r.data.stars));
 
   // 6ter. Suppression d'un compte qui a écrit partout (avant : erreur, et arrêt du serveur)
   r = await call("POST", "/messages/start", { token: autreFille, body: { proId: mireilleId } });
@@ -305,6 +337,74 @@ const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
   check("le message cité est renvoyé avec la réponse", r.status === 200 && r.data.comments.some((c) => c.replyTo && c.replyTo.id === firstComment), JSON.stringify(r.data.comments).slice(0, 160));
   r = await call("GET", `/forum/posts/${topicId}`, { token: fille });
   check("le chat renvoie le vocal et « mine »", r.status === 200 && r.data.comments.some((c) => c.mediaType === "audio" && c.mine === true && c.durationSec === 5), JSON.stringify(r.data.comments).slice(0, 160));
+
+  // 8. Pays, centres de santé, montants locaux, drapeau, formations payantes
+  r = await call("GET", "/catalog/geo");
+  check("reconnaissance du pays : réponse correcte", r.status === 200 && "country" in r.data);
+  const sn = await call("POST", "/auth/signup", { body: { phone: "77 123 45 67", country: "SN", password: "motdepasse1", pseudonyme: "awa_dakar", birthDate: "2004-01-02", acceptTerms: true, photo: PNG } });
+  check("inscription avec un numéro sénégalais", sn.status === 201 && sn.data.user.country === "SN", JSON.stringify(sn.data));
+  const awa = sn.data.token;
+  r = await call("POST", "/auth/login", { body: { identifier: "771234567", password: "motdepasse1" } });
+  check("connexion avec le numéro local", r.status === 200 && r.data.user.pseudonyme === "awa_dakar");
+  r = await call("POST", "/auth/login", { body: { identifier: "+221771234567", password: "motdepasse1" } });
+  check("connexion avec le numéro international", r.status === 200);
+  const ng = await call("POST", "/auth/signup", { body: { phone: "0803 123 4567", country: "NG", password: "motdepasse1", pseudonyme: "ada_lagos", birthDate: "2004-01-02", acceptTerms: true, photo: PNG } });
+  check("inscription avec un numéro nigérian", ng.status === 201, JSON.stringify(ng.data));
+  r = await call("GET", "/catalog/health-centers", { token: awa });
+  check("10 centres de santé au Sénégal", r.status === 200 && r.data.length === 10, "n=" + r.data?.length);
+  r = await call("GET", "/catalog/health-centers/more", { token: awa });
+  const reg = r.data.regions[0];
+  r = await call("GET", "/catalog/health-centers/more?region=" + encodeURIComponent(reg), { token: awa });
+  check("les autres centres par région", r.data.list.length > 0 && r.data.list.every((x) => x.city === reg));
+  r = await call("GET", "/admin/health-centers", { token: admin });
+  const per = {}; for (const c of r.data) per[c.country] = (per[c.country] || 0) + 1;
+  check("54 pays ont leurs centres", Object.keys(per).length === 54 && Object.values(per).every((n) => n >= 7), JSON.stringify(per));
+  r = await call("GET", "/stories?category=POLAR", { token: fille });
+  check("3 enquêtes à lire", r.data.length === 3);
+  r = await call("GET", "/catalog/income", { token: ng.data.token });
+  const naira = r.data.find((x) => x.slug === "vente-nourriture-preparee");
+  check("activités adaptées au pays (aucun repère oublié)", r.data.length >= 18 && r.data.every((x) => !/[{}]/.test(x.summary + x.needsMd + x.stepsMd + x.risksMd)) && naira.country === "NG", JSON.stringify(naira).slice(0, 200));
+  r = await call("POST", `/forum/posts/${topicId}/comments`, { token: awa, body: { body: "Bonjour de Dakar" } });
+  r = await call("GET", `/forum/posts/${topicId}`, { token: fille });
+  check("le drapeau accompagne le nom", r.data.comments.some((c) => c.author.pseudonyme === "awa_dakar" && c.author.flag === "🇸🇳" && !("country" in c.author)), JSON.stringify(r.data.comments.slice(-1)));
+  await call("POST", `/forum/posts/${topicId}/comments`, { token: awa, body: { body: "Message discret", anonymous: true } });
+  await call("PATCH", "/auth/privacy", { token: awa, body: { anonymousDefault: true } });
+  r = await call("GET", `/forum/posts/${topicId}`, { token: fille });
+  check("un message anonyme n'a pas de drapeau", r.data.comments.filter((c) => c.author.pseudonyme === "Anonyme").every((c) => !c.author.flag && !c.author.country));
+  r = await call("PATCH", "/auth/privacy", { token: awa, body: { country: "CI" } });
+  r = await call("GET", "/auth/me", { token: awa });
+  check("on peut changer de pays", r.data.country === "CI");
+
+  const mk = await call("POST", "/admin/courses", { token: admin, body: { title: "Formation payante de test", summary: "Une formation payante pour le test.", outlineMd: "1. Premier thème du cours", hours: 1, format: "VIDEOS", certified: true, hasTest: false, trainerName: "Formatrice Test" } });
+  const pid = mk.data.id, ps = mk.data.slug;
+  r = await call("PATCH", `/admin/courses/${pid}/content`, { token: admin, body: { priceFcfa: 5000 } });
+  check("un prix demande un numéro où payer", r.status === 400);
+  r = await call("PATCH", `/admin/courses/${pid}/content`, { token: admin, body: { priceFcfa: 5000, payInfo: "Orange Money 72 00 00 00" } });
+  check("l'équipe fixe le prix", r.status === 200);
+  r = await call("GET", "/catalog/courses", { token: fille });
+  check("le prix est affiché", r.data.find((c) => c.slug === ps)?.priceText === "5 000 F CFA");
+  const who = { fullName: "Marie Test Ngaïssona", birthDate: "2003-04-12", birthPlace: "Bangui" };
+  r = await call("POST", `/catalog/courses/${ps}/enroll`, { token: fille, body: who });
+  check("inscription : à payer", r.status === 201 && r.data.payStatus === "A_PAYER" && /Orange/.test(r.data.payInfo));
+  r = await call("GET", `/catalog/courses/${ps}/videos`, { token: fille });
+  check("pas d'accès avant paiement", r.status === 402);
+  r = await call("POST", `/catalog/courses/${ps}/pay`, { token: fille, body: { ref: "MP2612.ABC", phone: "70123456" } });
+  check("paiement déclaré", r.status === 200 && r.data.payStatus === "A_VERIFIER");
+  r = await call("GET", `/catalog/courses/${ps}/videos`, { token: fille });
+  check("toujours pas d'accès avant vérification", r.status === 402);
+  await call("POST", `/catalog/courses/${ps}/enroll`, { token: awa, body: who });
+  r = await call("POST", `/catalog/courses/${ps}/pay`, { token: awa, body: { ref: "mp2612.abc", phone: "70999999" } });
+  check("un numéro de transaction ne sert qu'une fois", r.status === 409);
+  r = await call("GET", "/admin/payments", { token: fille });
+  check("les paiements sont réservés à l'équipe", r.status === 403);
+  r = await call("GET", "/admin/payments", { token: admin });
+  const pay = r.data.find((x) => x.ref === "MP2612.ABC");
+  check("l'équipe voit le paiement", !!pay && pay.amount === 5000);
+  r = await call("POST", `/admin/payments/${pay.id}`, { token: admin, body: { ok: true } });
+  r = await call("GET", `/catalog/courses/${ps}/videos`, { token: fille });
+  check("accès ouvert après confirmation", r.status === 200, JSON.stringify(r.data));
+  r = await call("POST", `/catalog/courses/${ps}/enroll`, { token: fille, body: who });
+  check("se réinscrire ne fait pas repayer", r.data.payStatus === "PAYE");
 
   console.log(failures ? `\n${failures} vérification(s) en échec` : "\nToutes les vérifications passent.");
   process.exit(failures ? 1 : 0);

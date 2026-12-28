@@ -17,7 +17,7 @@ router.get("/", requireAuth, async (req: AuthRequest, res) => {
   const category = typeof req.query.category === "string" ? req.query.category : undefined;
   const list = await prisma.story.findMany({
     where: { status: "PUBLIE", ageMin: { lte: age }, ...(category ? { category } : {}) },
-    orderBy: { createdAt: "asc" },
+    orderBy: { createdAt: "desc" },
   });
   res.json(
     list.map((s: any) => ({

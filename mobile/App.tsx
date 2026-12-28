@@ -9,12 +9,13 @@ if (typeof (global as any).TextEncoder === "undefined") (global as any).TextEnco
 if (typeof (global as any).TextDecoder === "undefined") (global as any).TextDecoder = TextDecoder;
 import React, { useEffect, useState } from "react";
 import "./src/theme/font";
+import { isDark, loadTheme, onTheme, refreshTheme } from "./src/theme/dark";
 import { useFonts } from "expo-font";
 import { Poppins_600SemiBold, Poppins_700Bold, Poppins_800ExtraBold } from "@expo-google-fonts/poppins";
 import { Caveat_500Medium, Caveat_700Bold } from "@expo-google-fonts/caveat";
 import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold } from "@expo-google-fonts/inter";
 import { StatusBar } from "expo-status-bar";
-import { Text, TextInput } from "react-native";
+import { AppState, Text, TextInput } from "react-native";
 // La taille de police choisie dans le téléphone ne déforme plus les écrans (cartes coupées, mots cassés).
 (Text as any).defaultProps = { ...((Text as any).defaultProps || {}), allowFontScaling: false };
 (TextInput as any).defaultProps = { ...((TextInput as any).defaultProps || {}), allowFontScaling: false };
@@ -63,11 +64,21 @@ export default function App() {
   const [fontsLoaded] = useFonts({ Poppins_600SemiBold, Poppins_700Bold, Poppins_800ExtraBold, Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Caveat_500Medium, Caveat_700Bold });
   const [intro, setIntro] = useState<null | "long" | "short" | "done">(null);
   useEffect(() => { startBubbleWatcher(); }, []);
+  // Thème clair / sombre : lu avant le premier affichage, puis revu au retour dans l'appli et chaque minute (mode auto).
+  const [theme, setTheme] = useState<null | "clair" | "sombre">(null);
+  useEffect(() => {
+    const show = () => setTheme(isDark() ? "sombre" : "clair");
+    loadTheme().then(show);
+    const off = onTheme(show);
+    const st = AppState.addEventListener("change", (x) => { if (x === "active") refreshTheme(); });
+    const iv = setInterval(refreshTheme, 60000);
+    return () => { off(); st.remove(); clearInterval(iv); };
+  }, []);
   useEffect(() => { (async () => {
     let seen = null; try { seen = await AsyncStorage.getItem("wali.introSeen"); await AsyncStorage.setItem("wali.introSeen", "1"); } catch {}
     setIntro(seen ? "short" : "long");
   })(); }, []);
-  if (!fontsLoaded) return null;
+  if (!fontsLoaded || !theme) return null;
   return (
     <ErrorBoundary>
     <KeyboardTapDismiss>
@@ -75,8 +86,8 @@ export default function App() {
       <I18nProvider>
         <AuthProvider>
           <NetProvider>
-            <StatusBar style="dark" />
-            <AppNavigator />
+            <StatusBar style={theme === "sombre" ? "light" : "dark"} />
+            <AppNavigator key={theme} />
             {intro === "long" || intro === "short" ? <AppIntro long={intro === "long"} onDone={() => setIntro("done")} /> : null}
             <AppLock />
           </NetProvider>

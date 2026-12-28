@@ -303,6 +303,8 @@ model Course {
   qcmJson     String   @default("[]") // [{q, options[], correct}]
   certified   Boolean  @default(true)  // délivre une attestation
   hasTest     Boolean  @default(true)  // test (QCM) à la fin
+  priceFcfa   Int      @default(0)     // 0 = gratuite
+  payInfo     String?  // où envoyer l'argent (numéro et nom Mobile Money)
   videosJson  String   @default("[]")  // [{id, title, url}] vidéos à suivre
   sourcesJson String   @default("[]")
   status      String   @default("A_VALIDER")
@@ -330,6 +332,12 @@ model Enrollment {
   birthPlace String?
   videosDoneJson String @default("[]") // ids des vidéos terminées
   completedAt DateTime?
+  payStatus  String   @default("GRATUIT") // GRATUIT | A_PAYER | A_VERIFIER | PAYE | REFUSE
+  payRef     String?  // numéro de transaction donné par la fille
+  payPhone   String?
+  payAmount  Int?     // prix (F CFA) au moment de l'inscription
+  payNote    String?  // motif si refusé
+  paidAt     DateTime?
   createdAt  DateTime @default(now())
 
   @@unique([userId, courseId])
@@ -379,7 +387,7 @@ model Story {
   slug      String   @unique
   title     String
   summary   String
-  category  String   // CONTE | HEROINE | EDUCATION | AMOUR | ICI
+  category  String   // CONTE | HEROINE | EDUCATION | AMOUR | ICI | POLAR
   ageMin    Int      @default(10) // les romans d'amour : 18
   icon      String   @default("📖")
   origin    String   // ORIGINALE | DOMAINE_PUBLIC | LICENCE_LIBRE

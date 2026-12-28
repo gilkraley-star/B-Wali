@@ -1,97 +1,85 @@
-import React, { useEffect, useState } from "react";
-import { play as snd } from "../../games/sounds";
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import React, { useEffect, useRef, useState } from "react";
+import { Animated, Easing, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { colors, spacing } from "../../theme/colors";
+import { play as snd } from "../../games/sounds";
+import { submitPlay } from "../../games/gamesStore";
+import { EndSheet, F, GBtn, Hero, HowTo, Pop, Shake } from "../../games/kit";
 
-const SERV: Record<string, { name: string; e: string; v: string; p: number; c: number }> = {
-  tresses: { name: "Tresses", e: "💇🏾‍♀️", v: "Tresser", p: 4000, c: 1500 },
-  simple: { name: "Coiffure simple", e: "✨", v: "Coiffer", p: 1500, c: 300 },
-  ourlet: { name: "Ourlet de pagne", e: "🧵", v: "Coudre", p: 1000, c: 200 },
-  robe: { name: "Robe en pagne", e: "👗", v: "Coudre", p: 8000, c: 4000 },
-};
-const CLIENTS = [
-  { n: "Mariama", e: "👩🏾", s: "tresses", b: 5000 }, { n: "Sandrine", e: "👧🏾", s: "simple", b: 1500 }, { n: "Tante Rose", e: "👵🏾", s: "ourlet", b: 1100 }, { n: "Grâce", e: "👩🏿", s: "robe", b: 8500 },
-  { n: "Fatou", e: "👩🏽", s: "tresses", b: 4500 }, { n: "Léa", e: "👧🏽", s: "simple", b: 2200 }, { n: "Clarisse", e: "👩🏾", s: "robe", b: 12000 }, { n: "Nadège", e: "👩🏿", s: "ourlet", b: 1200 },
+// Mon salon : on travaille bien, on discute le prix, on paie ses charges, on épargne et on agrandit.
+interface Service { id: string; n: string; e: string; cost: number; p: number; day: number }
+const SERV: Service[] = [
+  { id: "simple", n: "une coiffure simple", e: "✨", cost: 300, p: 1500, day: 1 }, { id: "tresses", n: "des tresses", e: "💇🏾‍♀️", cost: 1500, p: 4000, day: 1 }, { id: "ourlet", n: "un ourlet de pagne", e: "🧵", cost: 200, p: 1000, day: 1 },
+  { id: "ongles", n: "une pose de vernis", e: "💅🏾", cost: 300, p: 1500, day: 2 }, { id: "robe", n: "une robe en pagne", e: "👗", cost: 4000, p: 8500, day: 3 }, { id: "mariage", n: "une coiffure de mariage", e: "👰🏾", cost: 3000, p: 12000, day: 5 },
 ];
-const SHOP = [
-  { id: "plante", e: "🌿", n: "Une plante verte", x: "Ça rend le salon agréable", p: 1500 }, { id: "radio", e: "📻", n: "Une radio", x: "De la musique pour les clientes", p: 2000 },
-  { id: "miroir", e: "🪞", n: "Un grand miroir", x: "Elles aiment se voir", p: 3000 }, { id: "fauteuil", e: "🛋️", n: "Un fauteuil confortable", x: "Elles attendent bien assises", p: 4000 },
-  { id: "enseigne", e: "💡", n: "Une enseigne lumineuse", x: "On te voit de loin", p: 5000 },
+const WHO: [string, string, number][] = [["Mariama", "👩🏾", 1], ["Sandrine", "👧🏾", 0.92], ["Tante Rose", "👵🏾", 1.05], ["Grâce", "👩🏿", 1.12], ["Fatou", "👩🏽", 0.96], ["Léa", "👧🏽", 0.88], ["Clarisse", "👩🏾‍💼", 1.3], ["Nadège", "👩🏿‍🌾", 0.95], ["Maman Odile", "👩🏾‍🍼", 1], ["Docteure Yassi", "👩🏾‍⚕️", 1.25]];
+const SHOP = [{ id: "miroir", e: "🪞", n: "Grand miroir", x: "Zone verte plus large", p: 4000 }, { id: "plante", e: "🌿", n: "Plantes vertes", x: "Clientes plus patientes", p: 3000 }, { id: "radio", e: "📻", n: "Radio", x: "Pourboires plus élevés", p: 5000 }, { id: "enseigne", e: "💡", n: "Enseigne lumineuse", x: "Une cliente de plus par jour", p: 9000 }, { id: "fauteuil", e: "🛋️", n: "Beaux fauteuils", x: "Elles acceptent des prix plus hauts", p: 12000 }, { id: "machine", e: "🪡", n: "Machine à coudre", x: "Moins de dépenses en couture", p: 18000 }];
+const EVENTS: { t: string; x: string; a: [string, number, string]; b: [string, number, string] }[] = [
+  { t: "Une amie veut un crédit 🤝", x: "« Coiffe-moi, je te paie la semaine prochaine. » Elle n'a pas encore payé la dernière fois.", a: ["Dire non, gentiment", 0, "Bien vu : on ne fait pas crédit à quelqu'un qui doit déjà de l'argent."], b: ["Accepter", -1500, "Elle n'est pas revenue payer. Fixe une règle claire pour le crédit."] },
+  { t: "Un message bizarre 📱", x: "« Tu as gagné 50 000 F ! Envoie 2 000 F pour les recevoir. »", a: ["Supprimer", 0, "Bravo ! On ne paie jamais pour recevoir un gain."], b: ["Envoyer 2 000 F", -2000, "C'était une arnaque : l'argent est perdu. Un vrai gain est gratuit."] },
+  { t: "Du matériel en gros 📦", x: "Le marchand propose des mèches moins chères si tu en prends beaucoup. Tu t'en sers chaque jour.", a: ["Acheter en gros", 1200, "Bon calcul : ce que tu utilises tous les jours coûte moins cher en gros."], b: ["Refuser", 0, "Pas grave. Compare toujours le prix à la pièce."] },
+  { t: "La tontine 💰", x: "Ton groupe d'épargne se réunit aujourd'hui. Tu mets 1 000 F ?", a: ["Oui, je cotise", 1500, "C'est ton tour de recevoir ! Épargner régulièrement, ça paie."], b: ["Pas cette fois", 0, "D'accord, mais essaie de cotiser la prochaine fois : le groupe compte sur toi."] },
+  { t: "Coupure de courant 🔌", x: "Le quartier est dans le noir jusqu'au soir.", a: ["Tresser à la lumière du jour", 800, "Bien pensé ! Dehors, on te voit travailler et une passante s'arrête."], b: ["Fermer", -500, "Tu perds une partie de la journée. Prévois toujours un plan B."] },
+  { t: "Une cliente mécontente 😤", x: "Elle dit que sa tresse se défait déjà.", a: ["La refaire gratuitement", 500, "Elle revient avec sa sœur : une cliente bien traitée en amène d'autres."], b: ["Refuser", -1000, "Elle le raconte dans tout le quartier. La réputation vaut de l'or."] },
 ];
-const GIFTS = ["Un pagne en cadeau 🎀", "Un panier de mangues 🥭", "Des bijoux faits main 💍", "Un gentil mot : « Merci, tu travailles bien ! » 💌"];
-const fmt = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
-const KEY = "bewali.salon";
+const RENT = 1500; const f = (n: number) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, " ") + " F"; const r100 = (n: number) => Math.round(n / 100) * 100;
+const GOALS = [15000, 40000, 80000, 150000, 300000, 600000]; const KEY = "wali.salon2";
+interface Save { day: number; cash: number; own: string[]; rep: number }
+interface Client { name: string; e: string; s: Service; max: number }
 
-export default function SalonScreen({ navigation }: any) {
-  const [day, setDay] = useState(1); const [i, setI] = useState(0); const [cash, setCash] = useState(5000); const [dp, setDp] = useState(0); const [owned, setOwned] = useState<string[]>([]);
-  const [phase, setPhase] = useState<"scene" | "work" | "pick" | "result" | "summary" | "shop">("scene");
-  const [taps, setTaps] = useState(0);
-  const [res, setRes] = useState<any>(null);
-  const [loaded, setLoaded] = useState(false);
-
-  useEffect(() => { navigation.setOptions({ title: "Mon salon 💇🏾‍♀️" }); AsyncStorage.getItem(KEY).then((v) => { if (v) { const d = JSON.parse(v); setDay(d.day); setCash(d.cash); setOwned(d.owned); } setLoaded(true); }); }, []);
-  useEffect(() => { if (loaded) AsyncStorage.setItem(KEY, JSON.stringify({ day, cash, owned })); }, [day, cash, owned, loaded]);
-
-  const rep = owned.length;
-  const cl = CLIENTS[((day - 1) * 4 + i) % CLIENTS.length];
-  const sv = SERV[cl.s];
-  const budget = Math.round((cl.b * (1 + 0.1 * rep)) / 100) * 100;
-  const opts = [
-    { k: 0, label: "Petit prix", sub: "Elle sera très contente", e: "🙂", bg: "#DDF5E8", price: Math.round((sv.p * 0.7) / 100) * 100 },
-    { k: 1, label: "Bon prix", sub: "Le prix normal", e: "👍", bg: "#FFF1CC", price: sv.p },
-    { k: 2, label: "Gros prix", sub: "Tu veux gagner beaucoup", e: "🤑", bg: "#FFE0E6", price: Math.round((sv.p * 1.4) / 100) * 100 },
-  ];
-  function choose(o: (typeof opts)[0]) {
-    const profit = o.price - sv.c;
-    if (o.price > budget) { setRes({ e: "😕", t: cl.n + " est partie", x: "Trop cher pour elle : elle avait environ " + fmt(budget) + " F. Demande un prix qu'elle peut payer.", money: false }); }
-    else {
-      setRes({ e: o.k === 0 ? "😊" : o.k === 1 ? "👏" : "🤩", t: o.k === 0 ? cl.n + " est ravie !" : o.k === 1 ? "Bon prix !" : "Quel flair !",
-        x: o.k === 0 ? "Petit prix : elle est contente, mais tu aurais pu demander un peu plus." : o.k === 1 ? cl.n + " paie sans discuter." : cl.n + " accepte. Tu as bien jugé ce qu'elle pouvait payer.",
-        money: true, price: o.price, cost: sv.c, profit, gift: o.k < 2 ? GIFTS[(day + i + o.k) % GIFTS.length] : "" });
-      setCash(cash + profit); setDp(dp + profit); snd("coin");
-    }
-    setPhase("result");
-  }
-  function tap() { const t = taps + 1; setTaps(t); if (t >= 5) setTimeout(() => setPhase("pick"), 350); }
-
-  return (
-    <ScrollView style={s.c} contentContainerStyle={{ padding: spacing.lg }}>
-      <View style={s.top}><Text style={s.topT}>Jour {day}</Text><Text style={s.topT}>💰 {fmt(cash)} F</Text><Text style={s.topT}>⭐ Réputation {rep}</Text></View>
-      <View style={s.sign}><Text style={s.signT}>{owned.includes("enseigne") ? "💡 SALON WALI 💡" : "Salon Wali"}</Text><Text style={{ fontSize: 22 }}>{owned.map((id) => SHOP.find((x) => x.id === id)!.e).join(" ")}</Text></View>
-      {phase === "scene" && (<View style={s.card}><Text style={{ fontSize: 54 }}>{cl.e}</Text><Text style={s.big}>{cl.n} arrive</Text><Text style={s.mut}>Elle veut : {sv.e} {sv.name}. Cliente {i + 1} sur 4.</Text>
-        <TouchableOpacity style={s.cta} onPress={() => { setTaps(0); setPhase("work"); }}><Text style={s.ctaT}>Accueillir</Text></TouchableOpacity></View>)}
-      {phase === "work" && (<View style={s.card}><Text style={s.big}>{sv.v} {sv.e}</Text><Text style={s.mut}>Touche vite {5 - Math.min(taps, 5)} fois !</Text>
-        <View style={s.bar}><View style={[s.barF, { width: `${Math.min(100, taps * 20)}%` }]} /></View>
-        <TouchableOpacity style={s.tapBtn} onPress={tap}><Text style={{ fontSize: 40 }}>{sv.e}</Text></TouchableOpacity></View>)}
-      {phase === "pick" && (<View><Text style={s.big}>Quel prix demandes-tu ?</Text><Text style={s.mut}>Ce que ça te coûte : {fmt(sv.c)} F (matériel). Fais attention : elle n'a pas un budget sans limite.</Text>
-        {opts.map((o) => (<TouchableOpacity key={o.k} style={[s.opt, { backgroundColor: o.bg }]} onPress={() => choose(o)}><Text style={{ fontSize: 28 }}>{o.e}</Text><View style={{ flex: 1 }}><Text style={s.optT}>{o.label}</Text><Text style={s.mut}>{o.sub}</Text></View><Text style={s.optT}>{fmt(o.price)} F</Text></TouchableOpacity>))}</View>)}
-      {phase === "result" && res && (<View style={s.card}><Text style={{ fontSize: 54 }}>{res.e}</Text><Text style={s.big}>{res.t}</Text><Text style={s.mut}>{res.x}</Text>
-        {res.money && (<View style={{ alignSelf: "stretch", marginTop: 10 }}><Text style={s.line}>Tu reçois : {fmt(res.price)} F</Text><Text style={s.line}>Ça t'a coûté : − {fmt(res.cost)} F</Text><Text style={[s.line, { fontWeight: "800", color: res.profit >= 0 ? "#1E8A55" : "#E5252A" }]}>Ton gain : {fmt(res.profit)} F</Text>{res.gift ? <Text style={s.gift}>🎁 {res.gift}</Text> : null}</View>)}
-        <TouchableOpacity style={s.cta} onPress={() => { if (i >= 3) setPhase("summary"); else { setI(i + 1); setPhase("scene"); } }}><Text style={s.ctaT}>{i >= 3 ? "Voir ma journée" : "Cliente suivante →"}</Text></TouchableOpacity></View>)}
-      {phase === "summary" && (<View style={s.card}><Text style={{ fontSize: 54 }}>🌙</Text><Text style={s.big}>Fin du jour {day}</Text><Text style={s.mut}>Gain du jour : {fmt(dp)} F · En caisse : {fmt(cash)} F</Text>
-        <Text style={s.mut}>Le gain, c'est ce que tu reçois, moins ce que tu dépenses.</Text>
-        <TouchableOpacity style={s.cta} onPress={() => setPhase("shop")}><Text style={s.ctaT}>🛍️ Améliorer mon salon</Text></TouchableOpacity>
-        <TouchableOpacity style={[s.cta, { backgroundColor: "#2FB872" }]} onPress={() => { setDay(day + 1); setI(0); setDp(0); setPhase("scene"); }}><Text style={s.ctaT}>Jour suivant ▶</Text></TouchableOpacity></View>)}
-      {phase === "shop" && (<View><Text style={s.big}>Ta boutique</Text><Text style={s.mut}>Un beau salon attire des clientes qui paient un peu plus.</Text>
-        {SHOP.map((it) => { const has = owned.includes(it.id); const can = !has && cash >= it.p; return (
-          <View key={it.id} style={[s.opt, { backgroundColor: "#fff", opacity: has || can ? 1 : 0.5 }]}><Text style={{ fontSize: 26 }}>{it.e}</Text><View style={{ flex: 1 }}><Text style={s.optT}>{it.n}</Text><Text style={s.mut}>{it.x}</Text></View>
-            <TouchableOpacity disabled={!can} onPress={() => { setOwned([...owned, it.id]); setCash(cash - it.p); }} style={[s.buy, { backgroundColor: has ? "#DDF5E8" : can ? "#FFD84D" : "#EEE6EC" }]}><Text style={{ fontWeight: "800", color: has ? "#1E8A55" : colors.text }}>{has ? "Acheté ✓" : fmt(it.p) + " F"}</Text></TouchableOpacity></View>); })}
-        <TouchableOpacity style={s.cta} onPress={() => setPhase("summary")}><Text style={s.ctaT}>‹ Retour</Text></TouchableOpacity></View>)}
-    </ScrollView>
-  );
+/** Barre qui va et vient : on arrête le curseur dans la zone verte. Trois fois par cliente. */
+function Work({ s, wide, onDone }: { s: Service; wide: boolean; onDone: (q: number) => void }) {
+  const v = useRef(new Animated.Value(0)).current, val = useRef(0); const [k, setK] = useState(0), [pts, setPts] = useState<number[]>([]), [zone, setZone] = useState(0.4), [bad, setBad] = useState(0); const W = wide ? 0.3 : 0.22; const lock = useRef(false);
+  useEffect(() => { const id = v.addListener((x) => { val.current = x.value; }); return () => v.removeListener(id); }, []);
+  useEffect(() => { if (k >= 3) return; lock.current = false; setZone(0.08 + Math.random() * (0.84 - W)); const d = 1150 - k * 190; v.setValue(0); const a = Animated.loop(Animated.sequence([Animated.timing(v, { toValue: 1, duration: d, easing: Easing.inOut(Easing.sin), useNativeDriver: false }), Animated.timing(v, { toValue: 0, duration: d, easing: Easing.inOut(Easing.sin), useNativeDriver: false })])); a.start(); return () => a.stop(); }, [k]);
+  const stop = () => { if (k >= 3 || lock.current) return; lock.current = true; v.stopAnimation(); const x = val.current, c = zone + W / 2, d = Math.abs(x - c); const q = d < W * 0.18 ? 2 : d <= W / 2 ? 1 : 0; snd(q ? "found" : "bad"); if (!q) setBad((n) => n + 1); const n = [...pts, q]; setPts(n); setTimeout(() => { if (n.length === 3) onDone(n.reduce((a, b) => a + b, 0)); else setK(k + 1); }, 550); };
+  return (<View style={{ alignItems: "center" }}><Text style={{ fontSize: 58 }}>{s.e}</Text><Text style={t.big}>Travaille avec soin</Text><Text style={t.mut}>Arrête le curseur dans la zone verte.</Text>
+    <Shake n={bad} style={{ alignSelf: "stretch" }}><View style={t.rail}><View style={{ position: "absolute", left: `${zone * 100}%`, width: `${W * 100}%`, top: 0, bottom: 0, backgroundColor: "rgb(160,226,186)" }} /><View style={{ position: "absolute", left: `${(zone + W * 0.32) * 100}%`, width: `${W * 36}%`, top: 0, bottom: 0, backgroundColor: "rgb(47,184,114)" }} /><Animated.View style={{ position: "absolute", top: -4, bottom: -4, width: 8, marginLeft: -4, borderRadius: 4, backgroundColor: "rgb(255,84,112)", left: v.interpolate({ inputRange: [0, 1], outputRange: ["0%", "100%"] }) }} /></View></Shake>
+    <View style={{ flexDirection: "row", gap: 8 }}>{[0, 1, 2].map((i) => <Text key={i} style={{ fontSize: 24, opacity: pts[i] === undefined ? 0.25 : 1 }}>{pts[i] === undefined ? "⚪" : ["💔", "👍", "🌟"][pts[i]]}</Text>)}</View><GBtn title="Stop !" onPress={stop} /></View>);
 }
-
-const s = StyleSheet.create({
-  c: { flex: 1, backgroundColor: colors.background },
-  top: { flexDirection: "row", justifyContent: "space-between", backgroundColor: "#fff", borderRadius: 18, padding: 12, marginBottom: 10 }, topT: { fontWeight: "800", color: colors.text, fontSize: 13 },
-  sign: { alignItems: "center", backgroundColor: "#FFE0E6", borderRadius: 20, padding: 10, marginBottom: 12 }, signT: { fontWeight: "800", color: colors.prune, fontSize: 16 },
-  card: { backgroundColor: "#fff", borderRadius: 28, padding: 20, alignItems: "center" }, big: { fontSize: 20, fontWeight: "800", color: colors.text, marginTop: 6, textAlign: "center" },
-  mut: { color: colors.textMuted, textAlign: "center", marginTop: 4, lineHeight: 19 },
-  cta: { backgroundColor: colors.rose, borderRadius: 999, padding: 15, alignItems: "center", marginTop: 14, alignSelf: "stretch" }, ctaT: { color: "#fff", fontWeight: "800", fontSize: 15 },
-  bar: { height: 10, backgroundColor: "#F1E6EE", borderRadius: 5, alignSelf: "stretch", marginTop: 12, overflow: "hidden" }, barF: { height: 10, backgroundColor: colors.rose },
-  tapBtn: { width: 110, height: 110, borderRadius: 55, backgroundColor: "#FFE9A8", alignItems: "center", justifyContent: "center", marginTop: 16 },
-  opt: { flexDirection: "row", alignItems: "center", gap: 12, borderRadius: 22, padding: 14, marginTop: 10 }, optT: { fontWeight: "800", color: colors.text },
-  line: { color: colors.text, marginTop: 3 }, gift: { marginTop: 8, color: "#7A5410", fontWeight: "700" },
-  buy: { borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8 },
+export default function SalonScreen({ navigation }: any) {
+  const [sv, setSv] = useState<Save>({ day: 1, cash: 5000, own: [], rep: 3 }); const [ph, setPh] = useState<"home" | "event" | "client" | "work" | "price" | "paid" | "end" | "shop">("home");
+  const [list, setList] = useState<Client[]>([]), [i, setI] = useState(0), [q, setQ] = useState(0), [ask, setAsk] = useState(0), [turns, setTurns] = useState(0), [say, setSay] = useState(""), [book, setBook] = useState<[string, number][]>([]), [ev, setEv] = useState(0), [evR, setEvR] = useState<string | null>(null), [win, setWin] = useState<{ st: 1 | 2 | 3; earned: number } | null>(null), [good, setGood] = useState(0);
+  useEffect(() => { navigation.setOptions({ title: "Mon salon 💇🏾‍♀️" }); AsyncStorage.getItem(KEY).then((v) => { if (v) setSv(JSON.parse(v)); }).catch(() => {}); }, []);
+  const put = (n: Save) => { setSv(n); AsyncStorage.setItem(KEY, JSON.stringify(n)).catch(() => {}); }; const has = (x: string) => sv.own.includes(x);
+  const goal = GOALS.find((x) => x > sv.cash) || GOALS[GOALS.length - 1]; const c = list[i]; const cost = c ? (has("machine") && ["ourlet", "robe"].includes(c.s.id) ? r100(c.s.cost * 0.7) : c.s.cost) : 0;
+  function open() {
+    const pool = SERV.filter((x) => x.day <= sv.day); const n = 3 + (has("enseigne") ? 1 : 0) + (sv.rep >= 5 ? 1 : 0); const w = WHO.slice().sort(() => Math.random() - 0.5);
+    setList(Array.from({ length: n }, (_, k) => { const s = pool[Math.floor(Math.random() * pool.length)]; return { name: w[k][0], e: w[k][1], s, max: r100(s.p * w[k][2] * (0.95 + Math.random() * 0.3) * (1 + sv.rep * 0.02) * (has("fauteuil") ? 1.12 : 1)) }; }));
+    setI(0); setBook([]); setGood(0); setEvR(null); setEv((sv.day * 7) % EVENTS.length); setPh(sv.day > 1 ? "event" : "client");
+  }
+  const add = (l: string, n: number) => { setBook((b) => [...b, [l, n]]); put({ ...sv, cash: Math.max(0, sv.cash + n) }); };
+  function decide(o: [string, number, string]) { snd(o[1] < 0 ? "bad" : "coin"); if (o[1]) add(o[0], o[1]); setEvR(o[2]); }
+  function worked(x: number) { setQ(x); const s = c.s; setAsk(r100(s.p)); setTurns(0); setSay(x >= 5 ? "Oh, c'est magnifique !" : x >= 3 ? "C'est joli, merci." : "Hmm… ce n'est pas très droit."); setPh("price"); }
+  function offer() {
+    const max = r100(c.max * (0.82 + q * 0.06)); const tries = has("plante") ? 3 : 2;
+    if (ask <= max) { const tip = q >= 5 ? r100(ask * (has("radio") ? 0.15 : 0.08)) : 0; const gain = ask + tip - cost; snd("coin"); put({ ...sv, cash: sv.cash + gain, rep: Math.min(10, sv.rep + (q >= 4 ? 0.5 : 0)) }); setBook((b) => [...b, [`${c.name}, ${c.s.n}`, gain]]); setGood((g) => g + (q >= 4 ? 1 : 0)); setSay(`Elle paie ${f(ask)}${tip ? ` et laisse ${f(tip)} de pourboire` : ""}. Dépenses : ${f(cost)}.\n${ask < max * 0.8 ? "Elle aurait accepté un peu plus." : "Bon prix, ni trop haut ni trop bas."}`); setPh("paid"); }
+    else if (turns + 1 >= tries) { snd("bad"); const pay = r100(cost * 1.1); put({ ...sv, cash: sv.cash + pay - cost, rep: Math.max(0, sv.rep - 0.5) }); setBook((b) => [...b, [`${c.name}, prix refusé`, pay - cost]]); setSay(`« C'est trop cher ! » Elle ne laisse que ${f(pay)} et s'en va. Son budget était d'environ ${f(max)}.`); setPh("paid"); }
+    else { snd("bad"); setTurns(turns + 1); setSay(ask > max * 1.3 ? "« Oh là là, c'est beaucoup trop ! »" : `« Un peu cher… Tu ne peux pas baisser ? »`); }
+  }
+  function next() { if (i + 1 < list.length) { setI(i + 1); setPh("client"); } else { put({ ...sv, cash: Math.max(0, sv.cash - RENT) }); setBook((b) => [...b, ["Loyer et électricité", -RENT]]); setPh("end"); } }
+  async function close() { const total = book.reduce((a, b) => a + b[1], 0); const st = (good === list.length ? 3 : total > 0 ? 2 : 1) as 1 | 2 | 3; const earned = await submitPlay("salon", st); put({ ...sv, day: sv.day + 1 }); snd("win"); setWin({ st, earned }); }
+  const total = book.reduce((a, b) => a + b[1], 0);
+  return (
+    <View style={t.c}><ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
+      <View style={t.top}><Text style={t.topT}>📅 Jour {sv.day}</Text><Text style={t.topT}>💰 {f(sv.cash)}</Text><Text style={t.topT}>⭐ {sv.rep.toFixed(1).replace(".", ",")}/10</Text></View>
+      <LinearGradient colors={["#FFD6DD", "#FFE6D2"]} style={t.room}><Text style={t.sign}>{has("enseigne") ? "💡 Salon Wali 💡" : "Salon Wali"}</Text><Text style={{ fontSize: 30, letterSpacing: 6 }}>💇🏾‍♀️{SHOP.filter((x) => x.id !== "enseigne" && has(x.id)).map((x) => x.e).join("")}</Text><View style={t.goal}><View style={[t.goalF, { width: `${Math.min(100, (sv.cash / goal) * 100)}%` }]} /></View><Text style={t.mut}>Objectif : {f(goal)} en caisse</Text></LinearGradient>
+      {ph === "home" ? <View><Hero e="💇🏾‍♀️" colors={["#FF5470", "#FF8A5B"]} title={`Jour ${sv.day}`} text="Travaille bien, demande le juste prix et fais grandir ton salon." /><GBtn title="🔑 Ouvrir le salon" onPress={open} /><GBtn kind="soft" style={{ marginTop: 8 }} title="🛍️ Améliorer mon salon" onPress={() => setPh("shop")} />{sv.day === 1 ? <HowTo items={[["🎯", "Soigne ton travail", "Arrête le curseur au bon moment."], ["🤝", "Discute le prix", "Trop haut, elle part. Trop bas, tu perds."], ["📒", "Compte", "Bénéfice = ce que tu reçois moins ce que tu dépenses."]]} /> : null}</View> : null}
+      {ph === "event" ? <Pop style={t.card}><Text style={t.big}>{EVENTS[ev].t}</Text><Text style={t.tx}>{evR || EVENTS[ev].x}</Text>{evR ? <GBtn title="Continuer" onPress={() => setPh("client")} /> : (sv.day % 2 ? [EVENTS[ev].a, EVENTS[ev].b] : [EVENTS[ev].b, EVENTS[ev].a]).map((o) => <GBtn key={o[0]} kind="soft" style={{ marginTop: 8 }} title={o[0]} onPress={() => decide(o)} />)}</Pop> : null}
+      {ph === "client" && c ? <Pop key={i} style={t.card}><Text style={{ fontSize: 68 }}>{c.e}</Text><Text style={t.big}>{c.name}</Text><Text style={t.tx}>« Bonjour ! Je voudrais {c.s.n} {c.s.e} »</Text><Text style={t.mut}>Cliente {i + 1} sur {list.length} · matériel : {f(cost)}</Text><GBtn title="Au travail !" onPress={() => setPh("work")} /></Pop> : null}
+      {ph === "work" && c ? <View style={t.card}><Work key={i} s={c.s} wide={has("miroir")} onDone={worked} /></View> : null}
+      {ph === "price" && c ? <View style={t.card}><Text style={{ fontSize: 54 }}>{c.e}</Text><Pop key={say + turns}><Text style={t.say}>{say}</Text></Pop><Text style={t.mut}>Matériel : {f(cost)} · prix habituel : {f(c.s.p)}</Text>
+        <View style={t.ask}><TouchableOpacity style={t.pm} onPress={() => setAsk(Math.max(100, ask - (c.s.p > 5000 ? 500 : 100)))} accessibilityLabel="Baisser"><Text style={t.pmT}>−</Text></TouchableOpacity><Text style={t.price}>{f(ask)}</Text><TouchableOpacity style={t.pm} onPress={() => setAsk(ask + (c.s.p > 5000 ? 500 : 100))} accessibilityLabel="Augmenter"><Text style={t.pmT}>+</Text></TouchableOpacity></View>
+        <Text style={[t.mut, { color: ask - cost > 0 ? "#1E8A55" : "#C23B3B", fontFamily: F.b }]}>{ask - cost >= 0 ? `Bénéfice : ${f(ask - cost)}` : `Perte : ${f(cost - ask)}`}</Text><GBtn title="Proposer ce prix" onPress={offer} /></View> : null}
+      {ph === "paid" ? <Pop style={t.card}><Text style={{ fontSize: 50 }}>{say.startsWith("Elle") ? "💵" : "😕"}</Text><Text style={t.tx}>{say}</Text><GBtn title={i + 1 < list.length ? "Cliente suivante →" : "Fermer le salon"} onPress={next} /></Pop> : null}
+      {ph === "end" ? <View style={t.card}><Text style={t.big}>📒 Mon cahier du jour {sv.day}</Text>{book.map((b, k) => <View key={k} style={t.line}><Text style={t.lineT}>{b[0]}</Text><Text style={[t.lineN, { color: b[1] < 0 ? "#C23B3B" : "#1E8A55" }]}>{b[1] < 0 ? "−" : "+"} {f(Math.abs(b[1]))}</Text></View>)}<View style={[t.line, { borderBottomWidth: 0 }]}><Text style={[t.lineT, { fontFamily: F.h }]}>Bénéfice du jour</Text><Text style={[t.lineN, { fontFamily: F.h, color: total < 0 ? "#C23B3B" : "#1E8A55" }]}>{total < 0 ? "−" : "+"} {f(Math.abs(total))}</Text></View><GBtn title="Finir la journée 🌙" onPress={close} /></View> : null}
+      {ph === "shop" ? <View><Text style={t.big}>Améliorer mon salon</Text>{SHOP.map((x) => { const own = has(x.id), can = !own && sv.cash >= x.p; return <View key={x.id} style={t.item}><Text style={{ fontSize: 30 }}>{x.e}</Text><View style={{ flex: 1 }}><Text style={t.itT}>{x.n}</Text><Text style={[t.mut, { textAlign: "left", marginTop: 1 }]}>{x.x}</Text></View><TouchableOpacity disabled={!can} onPress={() => { snd("coin"); put({ ...sv, cash: sv.cash - x.p, own: [...sv.own, x.id] }); }} style={[t.buy, own ? { backgroundColor: "#DDF5E8" } : !can && { backgroundColor: "#EFE4EA" }]}><Text style={{ fontFamily: F.b, color: "#3B1D33", fontSize: 13 }}>{own ? "✓" : f(x.p)}</Text></TouchableOpacity></View>; })}<GBtn title="‹ Retour" kind="soft" onPress={() => setPh("home")} /></View> : null}
+    </ScrollView><EndSheet visible={!!win} win stars={win?.st} earned={win?.earned} title={`Jour ${sv.day - 1} terminé !`} text={`${good} travail${good > 1 ? "x" : ""} très soigné${good > 1 ? "s" : ""} sur ${list.length}.`} main="Jour suivant ▶" onMain={() => { setWin(null); setPh("home"); }} /></View>);
+}
+const t = StyleSheet.create({
+  c: { flex: 1, backgroundColor: "#FFF6F0" }, top: { flexDirection: "row", justifyContent: "space-between", backgroundColor: "#fff", borderRadius: 18, padding: 13 }, topT: { fontFamily: F.b, color: "#3B1D33", fontSize: 13.5 },
+  room: { borderRadius: 26, padding: 16, alignItems: "center", marginVertical: 12 }, sign: { fontFamily: F.h, fontSize: 19, color: "#3B1D33" }, goal: { height: 9, borderRadius: 5, alignSelf: "stretch", backgroundColor: "#fff", marginTop: 10, overflow: "hidden" }, goalF: { height: 9, backgroundColor: "rgb(47,184,114)" },
+  card: { backgroundColor: "#fff", borderRadius: 28, padding: 20, alignItems: "center" }, big: { fontFamily: F.h, fontSize: 19, color: "#3B1D33", textAlign: "center" }, tx: { color: "#3B1D33", fontSize: 15, lineHeight: 22, textAlign: "center", marginTop: 8 }, mut: { color: "#6E5C68", fontSize: 12.5, textAlign: "center", marginTop: 6 }, say: { fontFamily: F.hb, fontSize: 16, color: "#3B1D33", textAlign: "center", marginTop: 8 },
+  rail: { height: 34, borderRadius: 17, backgroundColor: "#F1E0E8", marginVertical: 20, alignSelf: "stretch", overflow: "visible" }, ask: { flexDirection: "row", alignItems: "center", gap: 16, marginTop: 14 }, pm: { width: 52, height: 52, borderRadius: 26, backgroundColor: "#FFE0E6", alignItems: "center", justifyContent: "center" }, pmT: { fontFamily: F.h, fontSize: 24, color: "#FF5470" }, price: { fontFamily: F.h, fontSize: 28, color: "#3B1D33", minWidth: 120, textAlign: "center" },
+  line: { flexDirection: "row", alignSelf: "stretch", paddingVertical: 10, borderBottomWidth: 1, borderColor: "#F3DEE1", gap: 10 }, lineT: { flex: 1, color: "#3B1D33", fontSize: 13.5 }, lineN: { fontFamily: F.b }, item: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: "#fff", borderRadius: 22, padding: 14, marginTop: 10 }, itT: { fontFamily: F.b, color: "#3B1D33" }, buy: { backgroundColor: "#FFD84D", borderRadius: 999, paddingHorizontal: 13, paddingVertical: 9 },
 });

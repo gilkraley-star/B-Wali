@@ -8,7 +8,7 @@ import { colors, spacing } from "../theme/colors";
 import { Card, ScreenTitle } from "../theme/ui";
 import { useRealtime } from "../realtime/realtime";
 
-interface Topic { id: string; title: string; lastText: string; author: { pseudonyme: string }; _count: { comments: number }; lastActivityAt: string }
+interface Topic { id: string; title: string; lastText: string; author: { pseudonyme: string; flag?: string }; _count: { comments: number }; lastActivityAt: string }
 
 interface Category {
   id: string;

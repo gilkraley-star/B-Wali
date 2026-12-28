@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "../db";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { countRight, MAX_LEVEL, PASS_MARK, QuizKind, STARS_PER_RIGHT } from "../games/quiz";
+import { MAX2, PASS2, PER_LEVEL, right2, STARS2 } from "../games/quiz2";
 import { buildPuzzle, MM_MAX_SERIES, MM_STARS } from "../games/motsMeles";
 
 const router = Router();
@@ -68,6 +69,49 @@ router.post("/quiz", async (req: AuthRequest, res) => {
   let earned = 0;
   for (let k = prevBest + 1; k <= newBest; k++) earned += await award(uid, game, "L" + level + "#r" + k, STARS_PER_RIGHT);
   res.json({ right, passed, earned, nextOpen: await unlockedLevel(uid, game) });
+});
+
+// POST /api/games/quiz2 — quiz à choix multiples : 8 réponses (numéro du choix, -1 = temps écoulé).
+// La progression continue celle de l'ancien quiz (mêmes niveaux), les étoiles sont comptées à part.
+const quiz2Schema = z.object({
+  kind: z.enum(["culture", "english"]),
+  level: z.number().int().min(1).max(MAX2),
+  answers: z.array(z.number().int().min(-1).max(3)).length(PER_LEVEL),
+});
+router.post("/quiz2", async (req: AuthRequest, res) => {
+  const parsed = quiz2Schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Données invalides." });
+  const { kind, level, answers } = parsed.data;
+  const uid = req.userId!, game = "quiz-" + kind, starGame = "quiz2-" + kind;
+  if (level > (await unlockedLevel(uid, game))) return res.status(403).json({ error: "Ce niveau n'est pas encore ouvert." });
+  const right = right2(kind, level, answers), passed = right >= PASS2;
+  if (passed) {
+    await prisma.gameLevel.upsert({
+      where: { userId_game_level: { userId: uid, game, level } },
+      create: { userId: uid, game, level, bestRight: 0, passed: true },
+      update: { passed: true },
+    });
+  }
+  let earned = 0;
+  for (let k = 1; k <= right; k++) earned += await award(uid, starGame, "L" + level + "#r" + k, STARS2);
+  res.json({ right, passed, earned, nextOpen: await unlockedLevel(uid, game) });
+});
+
+// POST /api/games/play — petits jeux joués sur le téléphone. Le serveur fixe la valeur et un plafond par jour.
+const PLAY = ["fruits", "memory", "mot", "salon"] as const;
+const PLAY_DAILY_CAP = 120, MISSION_STARS = 20;
+const playSchema = z.object({ game: z.enum([...PLAY, "mission"]), stars: z.number().int().min(1).max(3), clientId: z.string().min(8).max(64) });
+router.post("/play", async (req: AuthRequest, res) => {
+  const parsed = playSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Données invalides." });
+  const { game, stars, clientId } = parsed.data;
+  const uid = req.userId!;
+  const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
+  const sum = async (games: string[]) => (await prisma.starEvent.aggregate({ where: { userId: uid, game: { in: games }, createdAt: { gte: dayStart } }, _sum: { stars: true } }))._sum.stars ?? 0;
+  const left = game === "mission" ? MISSION_STARS * 3 - (await sum(["mission"])) : PLAY_DAILY_CAP - (await sum([...PLAY]));
+  const value = game === "mission" ? MISSION_STARS : stars * 8;
+  const earned = left > 0 ? await award(uid, game, clientId, Math.min(value, left)) : 0;
+  res.json({ earned, dailyCapReached: left <= 0 });
 });
 
 // POST /api/games/mots-meles — le serveur reconstruit la série et vérifie que tous les mots ont été trouvés.

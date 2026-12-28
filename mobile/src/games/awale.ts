@@ -56,14 +56,31 @@ export function legalMoves(p: Pits, side: 0 | 1): number[] {
   return out;
 }
 
-/** Le téléphone joue : le coup qui prend le plus de graines (un peu de hasard pour qu'il ne soit pas parfait). */
-export function botMove(p: Pits, rnd: () => number = Math.random): number {
-  let best = -1, bc = -1;
-  for (const i of legalMoves(p, 1)) {
-    const c = simulate(p, i).captured + rnd() * 0.9;
-    if (c > bc) { bc = c; best = i; }
-  }
-  return best;
+/** Coups permis : si l'adversaire n'a plus de graines, il faut lui en donner quand c'est possible. */
+export function playable(p: Pits, side: 0 | 1): number[] {
+  const all = legalMoves(p, side);
+  if (sideSum(p, (1 - side) as 0 | 1) > 0) return all;
+  const feed = all.filter((i) => sideSum(simulate(p, i).pits, (1 - side) as 0 | 1) > 0);
+  return feed.length ? feed : all;
+}
+/** Le téléphone joue (côté 1) en regardant `depth` coups devant. Facile = 1 et il se trompe souvent. */
+export function botMove(g: GameState, depth: number, rnd: () => number = Math.random): number {
+  const moves = playable(g.pits, 1); if (!moves.length) return -1;
+  if (depth === 1 && rnd() < 0.4) return moves[Math.floor(rnd() * moves.length)];
+  const val = (x: GameState) => x.score[1] - x.score[0] + (x.over ? (x.score[1] > x.score[0] ? 50 : -50) : 0);
+  const look = (x: GameState, d: number, a: number, b: number): number => {
+    if (x.over || d === 0) return val(x);
+    const side = x.turn; let best = side === 1 ? -1e9 : 1e9;
+    for (const i of playable(x.pits, side)) {
+      const v = look(applyMove(x, i).state, d - 1, a, b);
+      if (side === 1) { best = Math.max(best, v); a = Math.max(a, v); } else { best = Math.min(best, v); b = Math.min(b, v); }
+      if (a >= b) break;
+    }
+    return best;
+  };
+  let pick = moves[0], bs = -1e9;
+  for (const i of moves) { const v = look(applyMove(g, i).state, depth - 1, -1e9, 1e9) + rnd() * 0.5; if (v > bs) { bs = v; pick = i; } }
+  return pick;
 }
 
 export interface GameState { pits: Pits; score: [number, number]; turn: 0 | 1; over: boolean; moves: number }

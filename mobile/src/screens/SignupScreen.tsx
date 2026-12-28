@@ -1,13 +1,14 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Alert, Image, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import { useAuth } from "../context/AuthContext";
 import { useI18n } from "../i18n";
 import { colors, radius, spacing } from "../theme/colors";
 import { ErrorText, FieldLabel, PrimaryButton, ScreenTitle, TextInput } from "../theme/ui";
-import { ApiError } from "../api/client";
-import { COUNTRIES, DEFAULT_COUNTRY } from "../config/countries";
+import { ApiError, apiRequest } from "../api/client";
+import CountryPicker from "../components/CountryPicker";
+import { africaOf, countryOfPhone, countryOfTimezone, DEFAULT_COUNTRY, getCountry } from "../config/countries";
 import { TERMS_PARAGRAPHS, TERMS_TITLE } from "../i18n/terms";
 
 export default function SignupScreen({ navigation }: any) {
@@ -23,7 +24,12 @@ export default function SignupScreen({ navigation }: any) {
     if (r.canceled || !r.assets[0]?.base64) return;
     setPhoto({ uri: r.assets[0].uri, dataUrl: "data:image/jpeg;base64," + r.assets[0].base64 });
   };
-  const [country, setCountry] = useState(DEFAULT_COUNTRY);
+  const [country, setCountry] = useState(() => countryOfTimezone() || DEFAULT_COUNTRY);
+  const [found, setFound] = useState(() => !!countryOfTimezone());
+  const picked = useRef(false); // elle a choisi elle-même : on ne change plus rien à sa place
+  useEffect(() => {
+    apiRequest<{ country: string | null }>("/catalog/geo", { auth: false, silent: true }).then((r) => { if (r.country && !picked.current) { setCountry(r.country); setFound(true); } }).catch(() => {});
+  }, []);
   const [byPhone, setByPhone] = useState(true);
   const [contact, setContact] = useState("");
   const [password, setPassword] = useState("");
@@ -78,17 +84,12 @@ export default function SignupScreen({ navigation }: any) {
         <ScreenTitle>{step === 1 ? t("signup") : "Ajoute ta photo"}</ScreenTitle>
         {step === 1 ? (<>
         <FieldLabel>Ton pays</FieldLabel>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          {COUNTRIES.map((c) => (
-            <TouchableOpacity key={c.code} onPress={() => setCountry(c.code)} activeOpacity={0.8}
-              style={{ paddingVertical: 8, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1.5, borderColor: country === c.code ? "#FF5470" : "#F3DEE1", backgroundColor: country === c.code ? "#FFE3E8" : "#fff" }}>
-              <Text style={{ fontFamily: "Inter_600SemiBold", fontSize: 12.5, color: "#3B1D33" }}>{c.flag} {c.name}</Text>
-            </TouchableOpacity>))}
-        </View>
-        {!COUNTRIES.find((c) => c.code === country)?.ready ? <Text style={{ color: colors.textMuted, fontSize: 12, marginTop: 6, lineHeight: 17 }}>Wali démarre en Centrafrique. Pour ton pays, les centres de santé et les numéros d'urgence arrivent bientôt. Le reste de l'appli fonctionne déjà.</Text> : null}
+        <CountryPicker value={country} onChange={(c) => { picked.current = true; setCountry(c); setFound(false); }} note={found ? "Reconnu automatiquement" : null} />
+        <Text style={{ color: colors.textMuted, fontSize: 12, marginTop: 6, lineHeight: 17 }}>Wali prépare pour toi : {getCountry(country).centres.length} centres de santé, des idées pour gagner de l'argent chez toi et les prix en {africaOf(country).money}.{country === "CF" ? "" : " Les numéros d'urgence de ton pays arrivent dès qu'ils sont vérifiés."}</Text>
 
         <FieldLabel>{byPhone ? "Ton numéro de téléphone" : "Ton e-mail"}</FieldLabel>
-        <TextInput value={contact} onChangeText={setContact} autoCapitalize="none" keyboardType={byPhone ? "phone-pad" : "email-address"} placeholder={byPhone ? "70 12 34 56" : "nom@exemple.com"} />
+        {byPhone ? <Text style={{ color: colors.textMuted, fontSize: 12.5, marginBottom: 4 }}>Indicatif : {africaOf(country).flag} +{africaOf(country).dial}. Pas besoin de l'écrire.</Text> : null}
+        <TextInput value={contact} onChangeText={(v) => { setContact(v); const c = byPhone ? countryOfPhone(v) : null; if (c && c !== country) { picked.current = true; setCountry(c); setFound(true); } }} autoCapitalize="none" keyboardType={byPhone ? "phone-pad" : "email-address"} placeholder={byPhone ? (country === "CF" ? "70 12 34 56" : "Ton numéro") : "nom@exemple.com"} />
         <Text style={{ color: colors.rose, fontWeight: "700", marginTop: 6 }} onPress={() => { setByPhone(!byPhone); setContact(""); }}>
           {byPhone ? "Je préfère utiliser un e-mail" : "Je n'ai pas d'e-mail : utiliser mon numéro"}
         </Text>
@@ -162,7 +163,7 @@ const styles = StyleSheet.create({
   circle: { alignSelf: "center", width: 140, height: 140, borderRadius: 70, backgroundColor: "#FFE3E8", alignItems: "center", justifyContent: "center", marginVertical: 18, overflow: "hidden" },
   consentRow: { flexDirection: "row", alignItems: "center", marginTop: spacing.md, gap: spacing.sm },
   dateRow: { flexDirection: "row", gap: spacing.sm },
-  dateBox: { flex: 1, textAlign: "center" },
+  dateBox: { flex: 1, minWidth: 0, width: 0, textAlign: "center" },
   hint: { color: colors.textMuted, fontSize: 12, marginTop: spacing.xs },
   link: { color: colors.rose, fontWeight: "600", marginTop: spacing.md, fontSize: 14 },
   termsBox: { backgroundColor: "#FFF0E9", borderRadius: radius.md, padding: spacing.md, marginTop: spacing.sm },

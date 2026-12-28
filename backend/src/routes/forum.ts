@@ -9,6 +9,8 @@ import { saveMedia, isForumMediaUrl, deleteMedia, MAX_VIDEO_BYTES } from "../uti
 import { MAX_MESSAGES, RETENTION_HOURS } from "../utils/retention";
 import { ar } from "../utils/asyncRoute";
 
+import { flagOf } from "../utils/countries";
+
 const router = Router();
 
 // GET /api/forum/categories
@@ -38,7 +40,7 @@ const postSchema = z.object({
 });
 
 function maskAuthor<T extends { anonymous?: boolean; author?: any }>(x: T): T {
-  return x.anonymous && x.author ? { ...x, author: { ...x.author, pseudonyme: "Anonyme" } } : x;
+  return x.anonymous && x.author ? { ...x, author: { ...x.author, pseudonyme: "Anonyme", country: undefined, flag: undefined } } : x.author?.country ? { ...x, author: { ...x.author, country: undefined, flag: flagOf(x.author.country) } } : x;
 }
 
 // POST /api/forum/posts — publication soumise à modération avant affichage public
@@ -72,7 +74,7 @@ router.get("/categories/:categoryId/posts", requireAuth, ar(async (req: AuthRequ
   const kids = await prisma.forumCategory.findMany({ where: { parentId: req.params.categoryId }, select: { id: true } });
   const posts = await prisma.forumPost.findMany({
     where: { categoryId: { in: [req.params.categoryId, ...kids.map((k: any) => k.id)] }, isHidden: false },
-    include: { author: { select: { pseudonyme: true } }, _count: { select: { comments: true } }, comments: { where: { isHidden: false }, orderBy: { createdAt: "desc" }, take: 1, select: { body: true, mediaType: true } } },
+    include: { author: { select: { pseudonyme: true, country: true } }, _count: { select: { comments: true } }, comments: { where: { isHidden: false }, orderBy: { createdAt: "desc" }, take: 1, select: { body: true, mediaType: true } } },
     orderBy: { lastActivityAt: "desc" },
     take: 100,
   });
@@ -88,10 +90,10 @@ router.get("/posts/:id", requireAuth, ar(async (req: AuthRequest, res) => {
   const post = await prisma.forumPost.findUnique({
     where: { id: req.params.id },
     include: {
-      author: { select: { pseudonyme: true } },
+      author: { select: { pseudonyme: true, country: true } },
       comments: {
         where: { isHidden: false },
-        include: { author: { select: { pseudonyme: true } }, reactions: { select: { emoji: true, userId: true } }, replyTo: { select: { id: true, body: true, mediaType: true, anonymous: true, author: { select: { pseudonyme: true } } } } },
+        include: { author: { select: { pseudonyme: true, country: true } }, reactions: { select: { emoji: true, userId: true } }, replyTo: { select: { id: true, body: true, mediaType: true, anonymous: true, author: { select: { pseudonyme: true, country: true } } } } },
         orderBy: { createdAt: "desc" },
         take: MAX_MESSAGES,
       },
@@ -106,7 +108,7 @@ router.get("/posts/:id", requireAuth, ar(async (req: AuthRequest, res) => {
     const counts: Record<string, number> = {};
     for (const r of c.reactions) counts[r.emoji] = (counts[r.emoji] || 0) + 1;
     const { reactions, ...rest } = maskAuthor(c);
-    const rt = c.replyTo ? { id: c.replyTo.id, body: c.replyTo.body, mediaType: c.replyTo.mediaType, author: { pseudonyme: c.replyTo.anonymous ? "Anonyme" : c.replyTo.author.pseudonyme } } : null;
+    const rt = c.replyTo ? { id: c.replyTo.id, body: c.replyTo.body, mediaType: c.replyTo.mediaType, author: { pseudonyme: c.replyTo.anonymous ? "Anonyme" : c.replyTo.author.pseudonyme, flag: c.replyTo.anonymous ? undefined : flagOf((c.replyTo.author as any).country) } } : null;
     return { ...rest, replyTo: rt, mine: c.authorId === me, reactionCounts: counts, myReaction: reactions.find((r: any) => r.userId === me)?.emoji ?? null };
   });
   res.json({ ...maskAuthor(post), mine: post.authorId === me, comments, maxMessages: MAX_MESSAGES, retentionHours: RETENTION_HOURS });

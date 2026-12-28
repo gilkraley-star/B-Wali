@@ -11,7 +11,7 @@ import { Source, SourcesBlock } from "../components/Sources";
 import { useI18n } from "../i18n";
 
 interface Course {
-  liveState?: string;
+  liveState?: string; priceFcfa?: number; priceText?: string | null; priceLocal?: string | null;
   id: string;
   slug: string;
   title: string;
@@ -31,6 +31,7 @@ interface Enrollment {
   attendedToEnd: boolean;
   score: number | null;
   certificateNo: string | null;
+  payStatus?: string; payAmount?: number | null; payInfo?: string | null; payNote?: string | null;
 }
 
 export default function FormationsScreen({ navigation }: any) {
@@ -69,16 +70,6 @@ export default function FormationsScreen({ navigation }: any) {
     } catch (err) { Alert.alert(t("formations_cert"), err instanceof ApiError ? err.message : t("formations_retry_later")); }
   };
 
-  const enroll = async (slug: string) => {
-    try {
-      await apiRequest(`/catalog/courses/${slug}/enroll`, { method: "POST" });
-      Alert.alert(t("formations_enroll_ok_title"), t("formations_enroll_ok"));
-      load();
-    } catch (err) {
-      Alert.alert(t("formations_error"), err instanceof ApiError ? err.message : t("formations_retry_later"));
-    }
-  };
-
   return (
     <FlatList
       style={styles.container}
@@ -94,7 +85,8 @@ export default function FormationsScreen({ navigation }: any) {
       }
       ListEmptyComponent={!error ? <Text style={styles.intro}>{t("formations_empty")}</Text> : null}
       renderItem={({ item: c }) => {
-        const e = mine[c.slug];
+        const e0 = mine[c.slug], waiting = !!e0 && !!e0.payStatus && !["GRATUIT", "PAYE"].includes(e0.payStatus);
+        const e = waiting ? undefined : e0;
         const postponed = c.state === "REPORTEE";
         return (
           <Card>
@@ -102,6 +94,7 @@ export default function FormationsScreen({ navigation }: any) {
               {c.icon} {c.title}
             </Text>
             {c.partner ? <Text style={styles.meta}>{t("formations_with_partner")} {c.partner}</Text> : null}
+            {c.priceFcfa && !e ? <Text style={styles.price}>💳 {c.priceText}{c.priceLocal ? ` · environ ${c.priceLocal}` : ""}</Text> : !c.priceFcfa ? <Text style={styles.free}>Gratuite</Text> : null}
             <Text style={styles.body}>{c.summary}</Text>
             <Text style={styles.meta}>⏱ {c.durationMin >= 60 ? (c.durationMin / 60).toString().replace(".", ",") + " h" : c.durationMin + " min"} · {c.certified === false ? t("formations_no_cert") : c.hasTest === false ? t("formations_cert_end") : t("formations_cert_after_test")}</Text>
             {postponed ? (
@@ -110,7 +103,7 @@ export default function FormationsScreen({ navigation }: any) {
               <Text style={styles.meta}>📅 {fmt(c.startsAt)}</Text>
             )}
             {e && c.videos && c.videos.length > 0 ? <PrimaryButton title={t("formations_watch_videos").replace("{n}", String(c.videos.length))} onPress={() => navigation.navigate("CourseVideos", { slug: c.slug, title: c.title })} /> : null}
-            {c.liveState === "EN_COURS" && c.format !== "VIDEOS" ? (
+            {!waiting && c.liveState === "EN_COURS" && c.format !== "VIDEOS" ? (
               <PrimaryButton title={t("formations_join_live")} onPress={() => navigation.navigate("Live", { slug: c.slug, host: false })} />
             ) : null}
             {isTeacher ? (
@@ -119,7 +112,10 @@ export default function FormationsScreen({ navigation }: any) {
             {e && e.attendedToEnd && !e.certificateNo && c.certified !== false && c.hasTest === false ? <PrimaryButton title={t("formations_get_cert")} onPress={() => getCert(c.slug)} /> : null}
             {e && e.attendedToEnd && !e.certificateNo && c.certified !== false && c.hasTest !== false ? <PrimaryButton title={t("formations_take_test")} onPress={() => navigation.navigate("Test", { slug: c.slug, title: c.title })} /> : null}
             {e && e.certificateNo ? <PrimaryButton title={t("formations_download_cert")} onPress={() => downloadCert(c.slug)} /> : null}
-            {e ? (
+            {waiting ? (<>
+              <Text style={styles.postponed}>{e0!.payStatus === "A_VERIFIER" ? "⏳ Paiement envoyé : l'équipe le vérifie." : e0!.payStatus === "REFUSE" ? "⚠️ Paiement non retrouvé" + (e0!.payNote ? " : " + e0!.payNote : ".") : "Inscription notée. Il reste à payer pour ouvrir l'accès."}</Text>
+              <PrimaryButton title={e0!.payStatus === "A_VERIFIER" ? "Voir mon paiement" : "Payer maintenant"} onPress={() => navigation.navigate("Course", { course: c, mine: e0 })} />
+            </>) : e ? (
               <Text style={styles.ok}>
                 {t("formations_enrolled")}
                 {e.certificateNo ? t("formations_cert_no").replace("{no}", e.certificateNo) : c.certified === false ? "" : e.attendedToEnd ? (c.hasTest === false ? t("formations_course_done") : c.qcmReady === false ? t("formations_test_soon") : t("formations_test_ready")) : c.hasTest === false ? t("formations_cert_at_end") : c.format === "VIDEOS" ? t("formations_test_after_videos") : t("formations_test_after_live")}
@@ -142,6 +138,7 @@ const styles = StyleSheet.create({
   meta: { fontSize: 12, color: "#6E5C68", marginTop: 4 },
   body: { fontSize: 14, color: colors.text, marginTop: 6, lineHeight: 20 },
   ok: { color: colors.success, fontWeight: "700", marginTop: spacing.sm },
+  price: { alignSelf: "flex-start", backgroundColor: "#FCEFD0", color: "#8A5A00", fontWeight: "800", fontSize: 13, paddingHorizontal: 11, paddingVertical: 5, borderRadius: 12, overflow: "hidden", marginTop: 6 }, free: { alignSelf: "flex-start", backgroundColor: "#DDF5E4", color: "#1E6B3E", fontWeight: "800", fontSize: 12, paddingHorizontal: 11, paddingVertical: 5, borderRadius: 12, overflow: "hidden", marginTop: 6 },
   postponed: { fontSize: 12, color: "#7A5410", backgroundColor: "#FDF1DC", padding: spacing.sm, borderRadius: 10, marginTop: spacing.sm },
   error: { color: colors.danger, marginBottom: spacing.sm },
 });

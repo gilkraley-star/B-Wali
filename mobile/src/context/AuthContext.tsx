@@ -4,6 +4,8 @@ import NetInfo from "@react-native-community/netinfo";
 import { ApiError, apiRequest, clearApiCache, getToken, setToken } from "../api/client";
 import { clearLocalCycle } from "../storage/localCycle";
 import { clearIntimacy } from "../storage/intimacy";
+import { clearProjet } from "../storage/projet";
+import { clearCustomReminders } from "../notifications";
 import { prefetchOffline } from "../storage/prefetch";
 import { bracketFromBirthDate, clearPending, loadPending, savePending, updatePending } from "../storage/pendingSignup";
 
@@ -160,6 +162,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await clearApiCache(); // on efface ce qui était gardé sur le téléphone
     await clearLocalCycle();
     await clearIntimacy();
+    await clearProjet();
+    await clearCustomReminders();
     await clearPending();
     setPendingProblem(null);
     setUser(null);

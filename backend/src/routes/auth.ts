@@ -7,7 +7,7 @@ import { prisma } from "../db";
 import { signToken } from "../utils/jwt";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { deletePhoto, savePhotoFromDataUrl } from "../utils/uploads";
-import { looksLikeEmail, normalizePhone } from "../utils/phone";
+import { looksLikeEmail, normalizePhone, phoneCandidates } from "../utils/phone";
 
 import { deleteAccount } from "../utils/account";
 
@@ -47,8 +47,8 @@ router.post("/signup", async (req, res) => {
   if (!rawEmail && !rawPhone) return res.status(400).json({ error: "Écris ton numéro de téléphone (ou ton e-mail)." });
   const email = rawEmail || null;
   if (email && !looksLikeEmail(email)) return res.status(400).json({ error: "Cet e-mail n'est pas écrit correctement." });
-  const phone = rawPhone ? normalizePhone(rawPhone) : null;
-  if (rawPhone && !phone) return res.status(400).json({ error: "Ce numéro n'est pas correct. Écris les 8 chiffres, par exemple 70 12 34 56." });
+  const phone = rawPhone ? normalizePhone(rawPhone, normCountry(parsed.data.country)) : null;
+  if (rawPhone && !phone) return res.status(400).json({ error: normCountry(parsed.data.country) === "CF" ? "Ce numéro n'est pas correct. Écris les 8 chiffres, par exemple 70 12 34 56." : "Ce numéro n'est pas correct. Vérifie ton pays et ton numéro." });
 
   const birthDate = parseBirthDate(birthDateStr);
   if (!birthDate) return res.status(400).json({ error: "Cette date de naissance n'existe pas. Vérifie le jour, le mois et l'année." });
@@ -87,7 +87,8 @@ router.post("/signup", async (req, res) => {
       termsAcceptedAt: new Date(),
       participatesForum: participatesForum ?? true,
     },
-  });
+  }).catch((e: any) => { if (e?.code === "P2002") return null; throw e; }); // deux envois au même instant (réseau lent)
+  if (!user) return res.status(409).json({ error: "Ce pseudonyme ou ce numéro est déjà utilisé." });
 
   const token = signToken({ userId: user.id, role: user.role });
   res.status(201).json({
@@ -113,15 +114,11 @@ router.post("/login", async (req, res) => {
   const id = (parsed.data.identifier || parsed.data.email || "").trim();
   const BAD = "Numéro (ou e-mail) ou mot de passe incorrect.";
   if (!id) return res.status(401).json({ error: BAD });
-  let user = null;
-  if (looksLikeEmail(id)) user = await prisma.user.findUnique({ where: { email: id.toLowerCase() } });
-  else {
-    const ph = normalizePhone(id);
-    if (ph) user = await prisma.user.findUnique({ where: { phone: ph } });
-  }
+  // Un même numéro local peut exister dans deux pays : le mot de passe départage.
+  const found = looksLikeEmail(id) ? await prisma.user.findMany({ where: { email: id.toLowerCase() } }) : await prisma.user.findMany({ where: { phone: { in: phoneCandidates(id) } }, take: 6 });
+  let user: (typeof found)[number] | null = null;
+  for (const u of found) if (await bcrypt.compare(password, u.passwordHash)) { user = u; break; }
   if (!user) return res.status(401).json({ error: BAD });
-  const valid = await bcrypt.compare(password, user.passwordHash);
-  if (!valid) return res.status(401).json({ error: BAD });
   if (!user.active) {
     return res.status(403).json({ error: "Ce compte est désactivé. Contacte l'équipe Wali." });
   }
@@ -173,6 +170,7 @@ const privacySchema = z.object({
   participatesForum: z.boolean().optional(),
   anonymousDefault: z.boolean().optional(),
   pseudonyme: z.string().min(2).max(30).optional(),
+  country: z.string().length(2).transform((c) => normCountry(c)).optional(),
   dataRetentionAcknowledged: z.boolean().optional(),
 });
 

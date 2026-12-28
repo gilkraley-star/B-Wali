@@ -1,7 +1,8 @@
 import React from "react";
 import { ActivityIndicator, View } from "react-native";
 import { withTop } from "../theme/inset";
-import { NavigationContainer } from "@react-navigation/native";
+import { DarkTheme, DefaultTheme, NavigationContainer } from "@react-navigation/native";
+import { DARK_BG, DARK_CARD, DARK_LINE, DARK_TEXT, isDark } from "../theme/dark";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { useAuth } from "../context/AuthContext";
@@ -35,6 +36,7 @@ import CentresScreen from "../screens/CentresScreen";
 import LiveScreen from "../screens/LiveLazy";
 import FormationsScreen from "../screens/FormationsScreen";
 import RevenusScreen from "../screens/RevenusScreen";
+import ProjetScreen from "../screens/ProjetScreen";
 import ProfessionnellesScreen from "../screens/ProfessionnellesScreen";
 import ProInboxScreen from "../screens/ProInboxScreen";
 import MesConversationsScreen from "../screens/MesConversationsScreen";
@@ -48,6 +50,9 @@ import QuizScreen from "../screens/games/QuizScreen";
 import MotsMelesScreen from "../screens/games/MotsMelesScreen";
 import AwaleScreen from "../screens/games/AwaleScreen";
 import LudoScreen from "../screens/games/LudoScreen";
+import FruitsScreen from "../screens/games/FruitsScreen";
+import MemoryScreen from "../screens/games/MemoryScreen";
+import MotSecretScreen from "../screens/games/MotSecretScreen";
 import SalonScreen from "../screens/games/SalonScreen";
 import LeaderboardScreen from "../screens/games/LeaderboardScreen";
 import StoriesScreen from "../screens/games/StoriesScreen";
@@ -60,7 +65,7 @@ const LibraryStack = createNativeStackNavigator();
 const ForumStack = createNativeStackNavigator();
 
 const HomeTop = withTop(HomeScreen), SettingsTop = withTop(SettingsScreen), CycleTop = withTop(CycleScreen), LibraryTop = withTop(LibraryScreen), ForumTop = withTop(ForumScreen);
-const OnboardingTop = withTop(OnboardingScreen), LoginTop = withTop(LoginScreen), SignupTop = withTop(SignupScreen), RevenusTop = withTop(RevenusScreen), ChangePwTop = withTop(ChangePasswordScreen), LiveTop = withTop(LiveScreen);
+const OnboardingTop = withTop(OnboardingScreen), LoginTop = withTop(LoginScreen), SignupTop = withTop(SignupScreen), RevenusTop = withTop(RevenusScreen), ProjetTop = withTop(ProjetScreen), ChangePwTop = withTop(ChangePasswordScreen), LiveTop = withTop(LiveScreen);
 
 function CycleStackNavigator() {
   return (
@@ -122,6 +127,11 @@ function AuthFlow() {
   );
 }
 
+// Changer de thème redessine tout ; on garde l'endroit où la fille se trouvait.
+let lastState: any;
+const LIGHT_NAV = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: colors.background, text: colors.prune, primary: colors.rose } };
+const DARK_NAV = { ...DarkTheme, colors: { ...DarkTheme.colors, background: DARK_BG, card: DARK_CARD, text: DARK_TEXT, border: DARK_LINE, primary: colors.rose } };
+
 export default function AppNavigator() {
   const { user, isLoading } = useAuth();
 
@@ -134,7 +144,7 @@ export default function AppNavigator() {
   }
 
   return (
-    <NavigationContainer>
+    <NavigationContainer theme={isDark() ? DARK_NAV : LIGHT_NAV} initialState={user ? lastState : undefined} onStateChange={(x) => { lastState = x; }}>
       <RootStack.Navigator screenOptions={{ headerShown: false }}>
         {user && user.mustChangePassword ? (
           <RootStack.Screen name="ChangePassword" component={ChangePwTop} />
@@ -153,6 +163,7 @@ export default function AppNavigator() {
             <RootStack.Screen name="Formations" component={FormationsScreen} options={{ headerShown: true, title: "Formations" }} />
             <RootStack.Screen name="Partager" component={ShareScreen} options={{ headerShown: true, title: "Inviter une amie" }} />
             <RootStack.Screen name="Revenus" component={RevenusTop} options={{ headerShown: false }} />
+            <RootStack.Screen name="Projet" component={ProjetTop} options={{ headerShown: false }} />
             <RootStack.Screen name="Professionnelles" component={ProfessionnellesScreen} options={{ headerShown: true, title: "Professionnelles" }} />
             <RootStack.Screen name="Urgence" component={UrgenceScreen} options={{ headerShown: true, title: "Urgence" }} />
             <RootStack.Screen name="ProSpace" component={ProSpaceScreen} options={{ headerShown: true, title: "Espace pro" }} />
@@ -164,6 +175,9 @@ export default function AppNavigator() {
             <RootStack.Screen name="MotsMeles" component={MotsMelesScreen} options={{ headerShown: true, title: "Mots mêlés" }} />
             <RootStack.Screen name="Awale" component={AwaleScreen} options={{ headerShown: true, title: "Awalé" }} />
             <RootStack.Screen name="Ludo" component={LudoScreen} options={{ headerShown: true, title: "Ludo" }} />
+            <RootStack.Screen name="Fruits" component={FruitsScreen} options={{ headerShown: true, title: "Panier de fruits", gestureEnabled: false }} />
+            <RootStack.Screen name="Memory" component={MemoryScreen} options={{ headerShown: true, title: "Mémoire" }} />
+            <RootStack.Screen name="MotSecret" component={MotSecretScreen} options={{ headerShown: true, title: "Mot secret" }} />
             <RootStack.Screen name="Salon" component={SalonScreen} options={{ headerShown: true, title: "Mon salon" }} />
             <RootStack.Screen name="Leaderboard" component={LeaderboardScreen} options={{ headerShown: true, title: "Classement" }} />
             <RootStack.Screen name="Stories" component={StoriesScreen} options={{ headerShown: true, title: "Histoires" }} />

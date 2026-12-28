@@ -1,3 +1,5 @@
+import { AFRICA } from "./africa";
+import TOP from "./centres.json";
 // Configuration par pays. Une seule appli : le pays est choisi à l'inscription et adapte les urgences, les centres de santé et les annonces.
 // `ready: false` = contenus locaux pas encore vérifiés : l'appli le dit clairement et ne montre AUCUN numéro inventé.
 export interface Centre { nom: string; type: string; ville: string; quartier?: string; lat?: number; lng?: number }
@@ -22,7 +24,19 @@ export const COUNTRIES: Country[] = [
       { nom: "CiBé Clinique", type: "Clinique · quartier Cité Lada II, Bimbo", ville: "Bangui", quartier: "Bimbo 1, Cité Lada II", lat: 4.33169, lng: 18.51006 },
     ],
   },
-  ...([["CM", "Cameroun", "🇨🇲"], ["TD", "Tchad", "🇹🇩"], ["CD", "RD Congo", "🇨🇩"], ["CG", "Congo-Brazzaville", "🇨🇬"], ["GA", "Gabon", "🇬🇦"], ["GQ", "Guinée équatoriale", "🇬🇶"], ["BI", "Burundi", "🇧🇮"], ["RW", "Rwanda", "🇷🇼"]] as const).map(([code, name, flag]): Country => ({ code, name, flag, ready: false, emergency: [], centres: [] })),
+  // Les 53 autres pays : 10 centres de référence gardés dans l'appli (utiles sans internet), aucun numéro d'urgence inventé.
+  ...AFRICA.filter((c) => c.code !== "CF").map((c): Country => ({ code: c.code, name: c.name, flag: c.flag, ready: false, emergency: [], centres: ((TOP as any)[c.code] || []).map((x: any[]) => ({ nom: x[0], type: x[1], ville: x[2] || "", lat: x[3] ?? undefined, lng: x[4] ?? undefined })) })),
 ];
 export const DEFAULT_COUNTRY = "CF";
 export function getCountry(code?: string | null): Country { return COUNTRIES.find((c) => c.code === (code || DEFAULT_COUNTRY)) || COUNTRIES[0]; }
+
+export const africaOf = (code?: string | null) => AFRICA.find((c) => c.code === code) || AFRICA[0];
+/** Pays deviné par l'heure du téléphone (marche sans internet). */
+export function countryOfTimezone(): string | null {
+  try { const tz = Intl.DateTimeFormat().resolvedOptions().timeZone; return AFRICA.find((c) => c.tz.includes(tz))?.code || null; } catch { return null; }
+}
+/** Pays d'un numéro écrit avec son indicatif (+237…, 00237…). */
+export function countryOfPhone(n: string): string | null {
+  const d = n.replace(/[^\d+]/g, "").replace(/^00/, "+"); if (!d.startsWith("+")) return null;
+  return AFRICA.find((c) => d.slice(1).startsWith(c.dial))?.code || null;
+}

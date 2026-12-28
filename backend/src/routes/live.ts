@@ -2,6 +2,7 @@ import { Router } from "express";
 import { AccessToken } from "livekit-server-sdk";
 import { prisma } from "../db";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { paidOk } from "./catalog";
 import { suspensionError } from "../utils/moderation";
 
 // Direct (live) dans l'appli. La vidéo passe par LiveKit (serveur libre installé sur le VPS) ;
@@ -55,6 +56,7 @@ router.post("/:slug/join", requireAuth, async (req: AuthRequest, res) => {
   if (!course || course.liveState !== "EN_COURS") return res.status(409).json({ error: "Le direct n'a pas commencé." });
   const enr = await prisma.enrollment.findFirst({ where: { courseId: course.id, userId: req.userId! } });
   if (!enr && !TEACHER_ROLES.includes(req.userRole || "")) return res.status(403).json({ error: "Inscris-toi d'abord à la formation." });
+  if (enr && !paidOk(enr) && !TEACHER_ROLES.includes(req.userRole || "")) return res.status(402).json({ error: "Ton accès s'ouvre dès que l'équipe a confirmé ton paiement." });
   const me = await prisma.user.findUnique({ where: { id: req.userId! } });
   const blocked = await suspensionError(req.userId!); // suspendue : elle regarde, mais n'écrit pas
   res.json({ url: LIVEKIT_URL, token: await token(course.slug, req.userId!, me?.pseudonyme || "fille", false, !blocked), canChat: !blocked, title: course.title });

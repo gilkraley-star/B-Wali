@@ -12,6 +12,8 @@ export async function prefetchOffline(): Promise<void> {
       apiRequest("/catalog/income", q),
       apiRequest("/catalog/professionals", q),
     ]);
+    const stories = await apiRequest<{ slug: string }[]>("/stories", q);
+    for (const x of stories) await apiRequest(`/stories/${x.slug}`, q);
     for (const a of articles) await apiRequest(`/content/articles/${a.slug}`, q);
   } catch {
     /* pas grave : on réessaiera au prochain lancement */
