@@ -141,11 +141,11 @@ async function repairLegacyDates() {
   }
 }
 
-repairLegacyDates().finally(() => {
+// Les nouveaux contenus sont rangés AVANT d'ouvrir : la première visite voit tout.
+repairLegacyDates().then(() => loadNewContent()).catch((e) => console.error("[contenu]", e)).finally(() => {
   server.listen(PORT, () => {
     console.log(`Wali API démarrée sur le port ${PORT}`);
     startRetentionJob();
     startRates();
-    loadNewContent().catch((e) => console.error("[contenu]", e));
   });
 });
