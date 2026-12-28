@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import NetInfo from "@react-native-community/netinfo";
-import { ApiError, apiRequest, clearApiCache, getToken, setToken } from "../api/client";
+import { ApiError, apiRequest, cacheResponse, clearApiCache, getToken, setToken } from "../api/client";
 import { clearLocalCycle } from "../storage/localCycle";
 import { clearIntimacy } from "../storage/intimacy";
 import { clearProjet } from "../storage/projet";
@@ -125,6 +125,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // Dès qu'elle est connectée et qu'il y a internet, on garde le contenu sur le téléphone.
   useEffect(() => {
+    if (user && !user.pending) cacheResponse("/auth/me", user); // pour rouvrir l'appli même si le serveur ne répond pas
     if (user && !user.pending) prefetchOffline();
   }, [user?.id]);
 

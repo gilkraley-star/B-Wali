@@ -79,6 +79,11 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
+    // Serveur occupé, en panne ou en redémarrage : on montre la dernière version gardée, sans déranger ni déconnecter.
+    if (method === "GET" && (response.status === 429 || response.status >= 500)) {
+      const cached = await AsyncStorage.getItem(CACHE_PREFIX + path).catch(() => null);
+      if (cached) return JSON.parse(cached) as T;
+    }
     throw new ApiError(data.error || "Une erreur est survenue.", response.status);
   }
   if (method === "GET") {
@@ -86,6 +91,15 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
   return data as T;
 }
+
+/** Garde une réponse à la main (ex. le compte, juste après la connexion). */
+export const cacheResponse = (path: string, data: unknown) => AsyncStorage.setItem(CACHE_PREFIX + path, JSON.stringify(data)).catch(() => undefined);
+/** Vrai une seule fois par 24 h (remis à zéro à la déconnexion, comme le reste du cache). */
+export async function oncePerDay(name: string): Promise<boolean> {
+  const k = CACHE_PREFIX + "#" + name, last = Number(await AsyncStorage.getItem(k).catch(() => 0)) || 0;
+  return Date.now() - last > 24 * 3600e3;
+}
+export const markToday = (name: string) => AsyncStorage.setItem(CACHE_PREFIX + "#" + name, String(Date.now())).catch(() => undefined);
 
 /** Envoie une photo ou une vidéo (fichier du téléphone) et renvoie son adresse sur le serveur. */
 export async function uploadMedia(uri: string, mime: string): Promise<{ url: string; kind: "image" | "video" | "audio" }> {
